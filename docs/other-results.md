@@ -288,3 +288,36 @@ RTX 2060 desktop:
 - The RTX 4090 figures are from a run while that shared host was quiet. A repeat while other users were compiling
   (load average 8 to 16) gave the same device times and a slower packing (832 ms against 611 ms at 14336 × 34816);
   `cuda_bench` ran during that load, so its CPU column there is not a quiet figure.
+
+## The CPU first pass: scanning columns against re-tiled cells
+
+On an x86-64 CPU with AVX-512 VNNI, upstream's `NativeServer` rearranges a table's cells into 64-byte tiles (four rows
+of 16 adjacent columns) and scans the tiles; elsewhere it scans the column-major cells one column at a time. A server
+that keeps its cells column-major (UmbraDB's CPU answer does) calls upstream's column scan, which also uses AVX-512
+VNNI on such a CPU. `cpu_scan` (`ipir/bench/src/bin/cpu_scan.rs`) times the two on the same cells and queries, and a
+plain 64-bit dot product beside them; it first checks that the three give the same sums for 32 queries.
+
+RTX 4090 host (Ryzen 7 7700X, 8 cores / 16 threads, AVX-512 VNNI, 32 MiB of L3 cache), 2026-11-30, the first pass
+only, median of 9 in ms (`results/rtx4090-2026-11-30-cpu-scan.json`):
+
+| Table (cells) | Threads | Call of 1: columns | Call of 1: re-tiled | Call of 32: columns | Call of 32: re-tiled |
+|---|---|---|---|---|---|
+| 2048 × 2048 (8 MiB) | 1 | 0.23 | 0.18 | 8.3 | 6.8 |
+| 2048 × 2048 (8 MiB) | 16 | 0.045 | 0.032 | 1.40 | 0.91 |
+| 4096 × 12288, 1M (96 MiB) | 1 | 8.6 | 5.0 | 262 | 129 |
+| 4096 × 12288, 1M (96 MiB) | 4 | 3.3 | 3.7 | 104 | 104 |
+| 4096 × 12288, 1M (96 MiB) | 16 | 3.2 | 3.8 | 103 | 99.4 |
+| 14336 × 34816, 10M (952 MiB) | 1 | 77.4 | 41.3 | 2,451 | 1,300 |
+| 14336 × 34816, 10M (952 MiB) | 4 | 38.1 | 37.7 | 1,218 | 1,207 |
+| 14336 × 34816, 10M (952 MiB) | 16 | 39.2 | 39.2 | 1,250 | 1,244 |
+
+- On one thread the re-tiled scan is 1.7 to 1.9 times faster at 1M and 10M.
+- With 4 threads or more the two take the same time at 1M and 10M, and more threads do not shorten either: the table
+  is read at 26 GB/s (10M) to 31 GB/s (1M), which is this machine's memory, not its arithmetic. The plain dot product
+  takes the same time too.
+- The re-tiled scan is faster with every core only on the table that fits the cache (2048 × 2048): 1.4 to 1.5 times.
+- Rearranging costs 0.9 ms for one 2,048-column block of 4,096 rows and 5.2 ms for one of 14,336 rows (9.3 ms and
+  113 ms for the whole tables). `NativeServer` rearranges in place; a server that also needs the cells column-major
+  keeps a second copy.
+- Not measured: a server CPU with more memory channels than this desktop's two, where the limit of the memory comes
+  at more threads and the one-thread difference may show with all of them.

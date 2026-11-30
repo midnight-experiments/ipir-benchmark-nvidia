@@ -1,0 +1,514 @@
+{
+ "schema": "ipir-cpu-scan/1",
+ "date": "2026-11-30",
+ "host": "RTX 40 (RTX 4090 host)",
+ "cpu": "AMD Ryzen 7 7700X, 8 cores / 16 threads, L3 32 MiB, 62 GiB of memory",
+ "program": "ipir/bench/src/bin/cpu_scan.rs: cpu_scan <rows> <cols> 9",
+ "conditions": "Shared host. Load average (1 min) 2.4 before the 1M and 10M runs and 11.2 after them (this program's 16 threads); 7.2 at the start of the 2,048 x 2,048 run, just after. Another user's job was using about a third of one core.",
+ "runs": [
+  {
+   "ok": true,
+   "rows": 2048,
+   "cols": 2048,
+   "runs": 9,
+   "cellBytes": 8388608,
+   "logicalCpus": 16,
+   "avx512Vnni": true,
+   "queryDigitPlanesSkipped": 0,
+   "equal": true,
+   "tileAllMs": 1.14,
+   "tileBlockMs": {
+    "min": 0.311,
+    "median": 0.473,
+    "max": 1.484
+   },
+   "unit": "ms",
+   "levels": [
+    {
+     "threads": 1,
+     "1": {
+      "column": {
+       "min": 0.223,
+       "median": 0.227,
+       "max": 0.23
+      },
+      "tiled": {
+       "min": 0.174,
+       "median": 0.177,
+       "max": 0.187
+      },
+      "plain": {
+       "min": 0.231,
+       "median": 0.233,
+       "max": 1.119
+      }
+     },
+     "32": {
+      "column": {
+       "min": 7.768,
+       "median": 8.274,
+       "max": 9.069
+      },
+      "tiled": {
+       "min": 5.397,
+       "median": 6.771,
+       "max": 7.196
+      },
+      "plain": {
+       "min": 6.855,
+       "median": 7.28,
+       "max": 7.557
+      }
+     }
+    },
+    {
+     "threads": 4,
+     "1": {
+      "column": {
+       "min": 0.066,
+       "median": 0.07,
+       "max": 0.074
+      },
+      "tiled": {
+       "min": 0.053,
+       "median": 0.057,
+       "max": 0.15
+      },
+      "plain": {
+       "min": 0.064,
+       "median": 0.075,
+       "max": 0.088
+      }
+     },
+     "32": {
+      "column": {
+       "min": 1.93,
+       "median": 1.947,
+       "max": 1.981
+      },
+      "tiled": {
+       "min": 1.453,
+       "median": 1.472,
+       "max": 1.581
+      },
+      "plain": {
+       "min": 1.806,
+       "median": 1.825,
+       "max": 1.93
+      }
+     }
+    },
+    {
+     "threads": 8,
+     "1": {
+      "column": {
+       "min": 0.043,
+       "median": 0.048,
+       "max": 0.057
+      },
+      "tiled": {
+       "min": 0.033,
+       "median": 0.036,
+       "max": 0.04
+      },
+      "plain": {
+       "min": 0.043,
+       "median": 0.047,
+       "max": 0.053
+      }
+     },
+     "32": {
+      "column": {
+       "min": 1.323,
+       "median": 1.354,
+       "max": 1.405
+      },
+      "tiled": {
+       "min": 0.947,
+       "median": 0.973,
+       "max": 1.019
+      },
+      "plain": {
+       "min": 1.232,
+       "median": 1.271,
+       "max": 1.318
+      }
+     }
+    },
+    {
+     "threads": 16,
+     "1": {
+      "column": {
+       "min": 0.044,
+       "median": 0.045,
+       "max": 0.047
+      },
+      "tiled": {
+       "min": 0.031,
+       "median": 0.032,
+       "max": 0.034
+      },
+      "plain": {
+       "min": 0.044,
+       "median": 0.047,
+       "max": 0.05
+      }
+     },
+     "32": {
+      "column": {
+       "min": 1.319,
+       "median": 1.397,
+       "max": 2.185
+      },
+      "tiled": {
+       "min": 0.859,
+       "median": 0.914,
+       "max": 1.953
+      },
+      "plain": {
+       "min": 1.233,
+       "median": 1.325,
+       "max": 1.421
+      }
+     }
+    }
+   ]
+  },
+  {
+   "ok": true,
+   "rows": 4096,
+   "cols": 12288,
+   "runs": 9,
+   "cellBytes": 100663296,
+   "logicalCpus": 16,
+   "avx512Vnni": true,
+   "queryDigitPlanesSkipped": 0,
+   "equal": true,
+   "tileAllMs": 9.294,
+   "tileBlockMs": {
+    "min": 0.758,
+    "median": 0.863,
+    "max": 0.973
+   },
+   "unit": "ms",
+   "levels": [
+    {
+     "threads": 1,
+     "1": {
+      "column": {
+       "min": 8.18,
+       "median": 8.567,
+       "max": 12.009
+      },
+      "tiled": {
+       "min": 4.364,
+       "median": 5.015,
+       "max": 7.806
+      },
+      "plain": {
+       "min": 6.996,
+       "median": 8.097,
+       "max": 9.933
+      }
+     },
+     "32": {
+      "column": {
+       "min": 255.639,
+       "median": 261.967,
+       "max": 290.849
+      },
+      "tiled": {
+       "min": 124.046,
+       "median": 129.382,
+       "max": 178.687
+      },
+      "plain": {
+       "min": 220.136,
+       "median": 231.209,
+       "max": 256.264
+      }
+     }
+    },
+    {
+     "threads": 4,
+     "1": {
+      "column": {
+       "min": 3.174,
+       "median": 3.317,
+       "max": 3.804
+      },
+      "tiled": {
+       "min": 3.633,
+       "median": 3.749,
+       "max": 3.85
+      },
+      "plain": {
+       "min": 3.054,
+       "median": 3.249,
+       "max": 3.383
+      }
+     },
+     "32": {
+      "column": {
+       "min": 102.257,
+       "median": 104.026,
+       "max": 126.968
+      },
+      "tiled": {
+       "min": 94.512,
+       "median": 103.649,
+       "max": 128.268
+      },
+      "plain": {
+       "min": 96.506,
+       "median": 114.962,
+       "max": 132.415
+      }
+     }
+    },
+    {
+     "threads": 8,
+     "1": {
+      "column": {
+       "min": 2.957,
+       "median": 3.271,
+       "max": 6.602
+      },
+      "tiled": {
+       "min": 3.666,
+       "median": 3.759,
+       "max": 4.675
+      },
+      "plain": {
+       "min": 2.941,
+       "median": 3.298,
+       "max": 5.19
+      }
+     },
+     "32": {
+      "column": {
+       "min": 95.399,
+       "median": 99.342,
+       "max": 115.966
+      },
+      "tiled": {
+       "min": 95.132,
+       "median": 95.832,
+       "max": 116.209
+      },
+      "plain": {
+       "min": 92.846,
+       "median": 99.682,
+       "max": 111.973
+      }
+     }
+    },
+    {
+     "threads": 16,
+     "1": {
+      "column": {
+       "min": 2.963,
+       "median": 3.16,
+       "max": 3.35
+      },
+      "tiled": {
+       "min": 3.679,
+       "median": 3.768,
+       "max": 4.178
+      },
+      "plain": {
+       "min": 2.973,
+       "median": 3.331,
+       "max": 3.38
+      }
+     },
+     "32": {
+      "column": {
+       "min": 95.284,
+       "median": 102.728,
+       "max": 113.616
+      },
+      "tiled": {
+       "min": 96.291,
+       "median": 99.388,
+       "max": 115.153
+      },
+      "plain": {
+       "min": 94.192,
+       "median": 103.204,
+       "max": 112.37
+      }
+     }
+    }
+   ]
+  },
+  {
+   "ok": true,
+   "rows": 14336,
+   "cols": 34816,
+   "runs": 9,
+   "cellBytes": 998244352,
+   "logicalCpus": 16,
+   "avx512Vnni": true,
+   "queryDigitPlanesSkipped": 0,
+   "equal": true,
+   "tileAllMs": 112.876,
+   "tileBlockMs": {
+    "min": 4.763,
+    "median": 5.168,
+    "max": 7.065
+   },
+   "unit": "ms",
+   "levels": [
+    {
+     "threads": 1,
+     "1": {
+      "column": {
+       "min": 77.159,
+       "median": 77.382,
+       "max": 110.171
+      },
+      "tiled": {
+       "min": 40.517,
+       "median": 41.321,
+       "max": 59.485
+      },
+      "plain": {
+       "min": 71.027,
+       "median": 71.294,
+       "max": 95.512
+      }
+     },
+     "32": {
+      "column": {
+       "min": 2437.341,
+       "median": 2450.731,
+       "max": 2808.281
+      },
+      "tiled": {
+       "min": 1293.286,
+       "median": 1300.147,
+       "max": 1332.49
+      },
+      "plain": {
+       "min": 2260.972,
+       "median": 2277.682,
+       "max": 2543.498
+      }
+     }
+    },
+    {
+     "threads": 4,
+     "1": {
+      "column": {
+       "min": 37.909,
+       "median": 38.076,
+       "max": 38.47
+      },
+      "tiled": {
+       "min": 37.6,
+       "median": 37.656,
+       "max": 39.129
+      },
+      "plain": {
+       "min": 37.821,
+       "median": 38.057,
+       "max": 39.134
+      }
+     },
+     "32": {
+      "column": {
+       "min": 1214.371,
+       "median": 1217.817,
+       "max": 1233.427
+      },
+      "tiled": {
+       "min": 1201.971,
+       "median": 1206.934,
+       "max": 1219.55
+      },
+      "plain": {
+       "min": 1211.579,
+       "median": 1217.574,
+       "max": 1224.077
+      }
+     }
+    },
+    {
+     "threads": 8,
+     "1": {
+      "column": {
+       "min": 38.009,
+       "median": 38.08,
+       "max": 38.304
+      },
+      "tiled": {
+       "min": 38.183,
+       "median": 38.226,
+       "max": 38.648
+      },
+      "plain": {
+       "min": 38.06,
+       "median": 38.109,
+       "max": 38.151
+      }
+     },
+     "32": {
+      "column": {
+       "min": 1213.82,
+       "median": 1253.418,
+       "max": 1278.071
+      },
+      "tiled": {
+       "min": 1225.642,
+       "median": 1262.542,
+       "max": 1289.958
+      },
+      "plain": {
+       "min": 1216.904,
+       "median": 1265.843,
+       "max": 1279.394
+      }
+     }
+    },
+    {
+     "threads": 16,
+     "1": {
+      "column": {
+       "min": 38.732,
+       "median": 39.22,
+       "max": 41.033
+      },
+      "tiled": {
+       "min": 38.678,
+       "median": 39.202,
+       "max": 39.923
+      },
+      "plain": {
+       "min": 38.913,
+       "median": 39.058,
+       "max": 42.454
+      }
+     },
+     "32": {
+      "column": {
+       "min": 1237.404,
+       "median": 1250.078,
+       "max": 1264.326
+      },
+      "tiled": {
+       "min": 1240.627,
+       "median": 1244.091,
+       "max": 1261.429
+      },
+      "plain": {
+       "min": 1240.355,
+       "median": 1249.533,
+       "max": 1271.809
+      }
+     }
+    }
+   ]
+  }
+ ]
+}
