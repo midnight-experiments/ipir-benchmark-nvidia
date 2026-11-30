@@ -223,6 +223,7 @@ for (const [n, title] of [["1", "## 4. Fetch 1 value"], ["32", "## 5. Fetch 32 v
   L.push("");
 }
 L.push("The Metal and CUDA cells answer the 32 requests in one pass over the matrix, with the packing on the GPU. Upstream's kernel does the first pass one request at a time and leaves the packing to that NVIDIA host's CPU, so its call of 32 costs about 32 calls of 1. Every WebGPU, Metal and CUDA answer equals the CPU's, byte for byte.", "");
+L.push("CPU AVX does not improve a fetch at these sizes, because the PIR matrices are much larger than the CPU's cache: 96 MiB of cells at 1M and 952 MiB at 10M, against 32 MiB of cache on the Ryzen 7 7700X of the RTX 40 host, the one machine here with AVX-512 VNNI. Measured there on 2026-11-30 for one request: with 4 or more threads the first pass over cells laid out for AVX-512 VNNI takes as long as over plain columns (3.8 against 3.2 ms at 1M, 39.2 against 39.2 ms at 10M), because either way the time goes to reading the matrix from memory, at 26 to 31 GB/s. The figures are in [docs/other-results.md](docs/other-results.md#the-cpu-first-pass-scanning-columns-against-re-tiled-cells).", "");
 
 L.push("## 6. Answers per second", "");
 L.push(
