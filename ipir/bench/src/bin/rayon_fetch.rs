@@ -198,7 +198,7 @@ fn main() {
     }
     must(&answer(&table, 32, "answering").0, &expected_changed, "comparing the answers after write_block with the CPU's");
     // The original block back, from buffers handed over: nothing is copied.
-    let original = Arc::new(Block { cells: cells[block_range].to_vec(), matrix: matrices[kb].clone() });
+    let original = Arc::new(Block::new(cells[block_range].to_vec(), matrices[kb].clone(), table.tuning.matrix));
     let t = Instant::now();
     table.install_block(kb, original).unwrap_or_else(|e| fail(&s, "installing a column block", &e));
     let install_ms = ms(t.elapsed());
@@ -246,7 +246,7 @@ fn main() {
     });
     println!(
         "{{\"ok\":true,\"backend\":\"rayon\",\"simd\":{:?},\"rows\":{rows},\"cols\":{cols},\"cells\":{},\"colBlocks\":{blocks},\
-         \"tableBytes\":{},\"residentBytes\":{},\"callBytes\":{},\"rayonThreads\":{},\"logicalCpus\":{},\"tuning\":{:?},\"buildMs\":{build_ms:.2},\
+         \"tableBytes\":{},\"residentBytes\":{},\"callBytes\":{},\"rayonThreads\":{},\"logicalCpus\":{},\"tuning\":{:?},\"matrixStorage\":{:?},\"buildMs\":{build_ms:.2},\
          \"uploadMs\":{upload_ms:.2},\"writeBlockMs\":{:.3},\"installMs\":{install_ms:.4},\
          \"runs\":{runs},\"answersEqual\":32,\"comparedWithDump\":{},\"checked\":[\"answers of a call of 32, of 1 and of 5\",\"first pass unrounded\",\
          \"packing product unrounded\",\"write_block of a changed block\",\"block installed back\"],\
@@ -259,6 +259,7 @@ fn main() {
         rayon::current_num_threads(),
         logical_cpus(),
         table.tuning.label(),
+        table.matrix_storage(),
         median(&write),
         expect.is_some(),
         best,
@@ -312,7 +313,7 @@ fn run_sweep(s: &Shape, table: &mut RayonFetch, requests: &[u8], each: usize, ex
             }
         }
     }
-    let best = CpuTuning { band: scan.1.band, seg: scan.1.seg, pband: pack.1.pband, pseg: pack.1.pseg };
+    let best = CpuTuning { band: scan.1.band, seg: scan.1.seg, pband: pack.1.pband, pseg: pack.1.pseg, ..base };
     let one = time(best, 1, |p| p.scan + p.pack);
     let whole = time(CpuTuning { seg: 0, pseg: 0, ..best }, 1, |p| p.scan + p.pack);
     eprintln!("sweep call of 1: {one:.3} ms with the best tiling, {whole:.3} ms with whole columns");

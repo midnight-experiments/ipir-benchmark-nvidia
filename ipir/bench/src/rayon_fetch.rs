@@ -4,7 +4,10 @@
 //!
 //! `RayonFetch` is one table that answers. It keeps each column block as the host has it: the cells column-major
 //! (`column * rows + row`) and the compiled packing matrix row-major (`i * 4096 + j`), so a block is replaced by
-//! swapping a pointer and nothing is laid out again.
+//! swapping a pointer and nothing is laid out again. The matrix is kept as upstream's `NativeServer` keeps it on the
+//! same CPU (`Matrix`): signed 32-bit words, or, on x86-64 with AVX-512 VBMI, bit-packed at 27 bits an entry. A
+//! packed matrix is unpacked a tile at a time into a buffer of the thread's and multiplied from there, so the table
+//! holds 27 MiB a column block for it, not 32, and no second copy.
 //!
 //! - `respond(requests, count)`: the answers to a call's requests. All the requests go through one pass over the
 //!   cells (the first pass) and one over the compiled matrices (the packing), where `NativeServer::respond` reads
@@ -41,7 +44,8 @@ pub use fetch_host::*;
 
 const MASK54: u64 = (1 << 54) - 1;
 
-/// How a call is cut into tiles. `IPIR_RAYON_FETCH` overrides the defaults (`band=16,seg=2048,pband=16,pseg=0`).
+/// How a call is cut into tiles, and how a block's compiled matrix is kept. `IPIR_RAYON_FETCH` overrides the defaults
+/// (`band=16,seg=2048,pband=16,pseg=0`, and `matrix=27` on a CPU with AVX-512 VBMI, `matrix=32` on any other).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CpuTuning {
     /// First pass: columns and rows of a tile (`seg` 0: whole columns).
@@ -50,12 +54,28 @@ pub struct CpuTuning {
     /// Packing: matrix rows and key words of a tile (`pseg` 0: whole rows).
     pub pband: usize,
     pub pseg: usize,
+    /// Bits of a compiled matrix entry in memory: 32 (signed words) or 27 (bit-packed, unpacked a tile at a time).
+    pub matrix: usize,
 }
 
 impl Default for CpuTuning {
     fn default() -> Self {
-        CpuTuning { band: 16, seg: 2048, pband: 16, pseg: 0 }
+        CpuTuning { band: 16, seg: 2048, pband: 16, pseg: 0, matrix: host_matrix_bits() }
     }
+}
+
+/// The width upstream's `NativeServer` keeps a compiled matrix in on this CPU: 27 bits, bit-packed, on x86-64 with
+/// AVX-512 VBMI (its packed kernel needs it), else 32-bit words.
+pub fn host_matrix_bits() -> usize {
+    #[cfg(target_arch = "x86_64")]
+    if is_x86_feature_detected!("avx512f")
+        && is_x86_feature_detected!("avx512dq")
+        && is_x86_feature_detected!("avx512bw")
+        && is_x86_feature_detected!("avx512vbmi")
+    {
+        return PACKED_BITS;
+    }
+    32
 }
 
 impl CpuTuning {
@@ -70,11 +90,15 @@ impl CpuTuning {
                 "seg" => t.seg = v,
                 "pband" => t.pband = v,
                 "pseg" => t.pseg = v,
+                "matrix" => t.matrix = v,
                 _ => return Err(format!("tuning: unknown name `{name}`")),
             }
         }
         if t.band == 0 || t.pband == 0 {
             return Err("tuning: band and pband are at least 1".into());
+        }
+        if t.matrix != 32 && t.matrix != PACKED_BITS {
+            return Err(format!("tuning: matrix is 32 or {PACKED_BITS}"));
         }
         Ok(t)
     }
@@ -85,7 +109,7 @@ impl CpuTuning {
     }
 
     pub fn label(&self) -> String {
-        format!("band={},seg={},pband={},pseg={}", self.band, self.seg, self.pband, self.pseg)
+        format!("band={},seg={},pband={},pseg={},matrix={}", self.band, self.seg, self.pband, self.pseg, self.matrix)
     }
 }
 
@@ -275,11 +299,109 @@ impl<T: Copy> Shared<T> {
     }
 }
 
-/// One column block: `rows × 2,048` cells column-major, and its compiled packing matrix, 2,048 × 4,096 signed words
-/// row-major.
+/// Bits of an entry of a bit-packed compiled matrix, as upstream packs one.
+pub const PACKED_BITS: usize = 27;
+
+/// A column block's compiled packing matrix, 2,048 × 4,096 signed entries row-major.
+pub enum Matrix {
+    /// Signed 32-bit words.
+    Words(Vec<i32>),
+    /// Entry `i` in the 27 bits from bit `27 i`, two's complement, with 8 bytes after the last so that any entry is
+    /// read as one unaligned 64-bit word: upstream's `Packed27` layout.
+    Packed27(Vec<u8>),
+}
+
+impl Matrix {
+    /// `words` kept in `bits` bits an entry. A matrix with an entry outside 27 bits stays in 32-bit words.
+    pub fn new(words: Vec<i32>, bits: usize) -> Self {
+        let fits = |w: &i32| (-(1 << (PACKED_BITS - 1))..1 << (PACKED_BITS - 1)).contains(w);
+        if bits != PACKED_BITS || words.len() % 8 != 0 || !words.par_iter().all(fits) {
+            return Matrix::Words(words);
+        }
+        // Eight entries are 27 whole bytes, so groups of eight are packed apart.
+        let mut bytes = vec![0u8; words.len() / 8 * PACKED_BITS + 8];
+        let body = words.len() / 8 * PACKED_BITS;
+        bytes[..body].par_chunks_mut(PACKED_BITS).zip(words.par_chunks(8)).for_each(|(out, group)| {
+            for (j, &w) in group.iter().enumerate() {
+                let bit = j * PACKED_BITS;
+                let value = ((w as u32 as u64) & ((1 << PACKED_BITS) - 1)) << (bit % 8);
+                for (b, byte) in out[bit / 8..].iter_mut().take((PACKED_BITS + bit % 8).div_ceil(8)).enumerate() {
+                    *byte |= (value >> (8 * b)) as u8;
+                }
+            }
+        });
+        Matrix::Packed27(bytes)
+    }
+
+    /// Entries the matrix holds.
+    pub fn len(&self) -> usize {
+        match self {
+            Matrix::Words(w) => w.len(),
+            Matrix::Packed27(b) => (b.len() - 8) / PACKED_BITS * 8,
+        }
+    }
+
+    /// Bytes the matrix holds in memory.
+    pub fn bytes(&self) -> usize {
+        match self {
+            Matrix::Words(w) => w.len() * 4,
+            Matrix::Packed27(b) => b.len(),
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Matrix::Words(_) => "i32",
+            Matrix::Packed27(_) => "packed27",
+        }
+    }
+
+    /// Entries `first..first + count` as signed words: the 32-bit words where they are, or the packed entries
+    /// unpacked into `scratch`.
+    #[inline]
+    fn entries<'a>(&'a self, first: usize, count: usize, scratch: &'a mut Vec<i32>) -> &'a [i32] {
+        match self {
+            Matrix::Words(w) => &w[first..first + count],
+            Matrix::Packed27(b) => {
+                scratch.resize(count, 0);
+                unpack27(b, first, scratch);
+                scratch
+            }
+        }
+    }
+}
+
+/// Entries `first..` of a `Packed27` matrix into `out`, sign-extended.
+#[inline]
+fn unpack27(bytes: &[u8], first: usize, out: &mut [i32]) {
+    for (i, dst) in out.iter_mut().enumerate() {
+        let bit = (first + i) * PACKED_BITS;
+        let word = u64::from_le_bytes(bytes[bit / 8..bit / 8 + 8].try_into().unwrap());
+        *dst = ((((word >> (bit % 8)) << (64 - PACKED_BITS)) as i64) >> (64 - PACKED_BITS)) as i32;
+    }
+}
+
+/// One column block: `rows × 2,048` cells column-major, and its compiled packing matrix.
 pub struct Block {
     pub cells: Vec<u16>,
-    pub matrix: Vec<i32>,
+    pub matrix: Matrix,
+}
+
+impl Block {
+    /// A block from its cells and its compiled matrix as signed words (row-major), the matrix kept in `bits` bits.
+    pub fn new(cells: Vec<u16>, matrix: Vec<i32>, bits: usize) -> Self {
+        Block { cells, matrix: Matrix::new(matrix, bits) }
+    }
+}
+
+/// A block's cells `first..first + count`, where they are.
+fn cells_of<'a>(block: &'a Block, first: usize, count: usize, _: &'a mut Vec<u16>) -> &'a [u16] {
+    &block.cells[first..first + count]
+}
+
+/// A block's matrix entries `first..first + count`: where they are, or unpacked into `scratch`.
+fn matrix_of<'a>(block: &'a Block, first: usize, count: usize, scratch: &'a mut Vec<i32>) -> &'a [i32] {
+    block.matrix.entries(first, count, scratch)
 }
 
 /// The times of the two passes of a call, in milliseconds.
@@ -313,7 +435,7 @@ impl RayonFetch {
     /// A table of zeros, to be filled with `write_block` or `install_block`. Every block is the same allocation
     /// until it is written.
     pub fn empty(rows: usize, cols: usize, setup_id: [u8; 32], tuning: CpuTuning) -> Self {
-        let zero = Arc::new(Block { cells: vec![0; rows * D], matrix: vec![0; D * KEY_WORDS] });
+        let zero = Arc::new(Block::new(vec![0; rows * D], vec![0; D * KEY_WORDS], tuning.matrix));
         RayonFetch {
             shape: FetchShape { rows, cols, setup_id, tuning: Tuning::default() },
             tuning,
@@ -324,7 +446,12 @@ impl RayonFetch {
 
     /// Bytes the table holds: every block's cells and compiled matrix.
     pub fn resident_bytes(&self) -> usize {
-        self.shape.cols / D * (self.shape.rows * D * 2 + D * KEY_WORDS * 4)
+        self.snapshot().iter().map(|b| b.cells.len() * 2 + b.matrix.bytes()).sum()
+    }
+
+    /// How the table's first block keeps its compiled matrix: `i32` or `packed27`.
+    pub fn matrix_storage(&self) -> &'static str {
+        self.snapshot().first().map_or("i32", |b| b.matrix.label())
     }
 
     /// Bytes of a call's buffers: the requests' words, the sums and the coefficients.
@@ -332,10 +459,11 @@ impl RayonFetch {
         count * ((self.shape.rows + KEY_WORDS) * 8 + self.shape.cols * 12)
     }
 
-    /// Column block `k` replaced by a copy of `cells` (column-major) and `matrix` (row-major). `copy` is the time.
+    /// Column block `k` replaced by a copy of `cells` (column-major) and `matrix` (row-major), the matrix kept as the
+    /// tuning says (bit-packing it is part of the copy). `copy` is the time.
     pub fn write_block(&self, k: usize, cells: &[u16], matrix: &[i32]) -> Result<WriteTiming, String> {
         let t = Instant::now();
-        let block = Block { cells: cells.to_vec(), matrix: matrix.to_vec() };
+        let block = Block::new(cells.to_vec(), matrix.to_vec(), self.tuning.matrix);
         let copy = ms(t.elapsed());
         let t = Instant::now();
         self.install_block(k, Arc::new(block))?;
@@ -377,17 +505,31 @@ impl RayonFetch {
         self.blocks.read().unwrap().clone()
     }
 
-    /// One pass: every tile's sums handed to `store(column, sums of that column per request)`.
+    /// One pass: every tile's sums handed to `store(column, sums of that column per request)`. `of(block, first,
+    /// count, scratch)` gives a block's values `first..first + count` (cells, or matrix entries, which a packed
+    /// matrix unpacks into `scratch`).
     #[allow(clippy::too_many_arguments)]
-    fn pass<E: Element>(&self, blocks: &[Arc<Block>], of: impl Fn(&Block) -> &[E] + Sync, per: usize, band: usize, seg: usize, w: &Words, count: usize, store: impl Fn(usize, &[u64]) + Sync) {
+    fn pass<E: Element + Send>(
+        &self,
+        blocks: &[Arc<Block>],
+        of: impl for<'a> Fn(&'a Block, usize, usize, &'a mut Vec<E>) -> &'a [E] + Sync,
+        per: usize,
+        band: usize,
+        seg: usize,
+        w: &Words,
+        count: usize,
+        store: impl Fn(usize, &[u64]) + Sync,
+    ) {
         let simd = self.simd;
         let seg = if seg == 0 { per } else { seg.min(per) };
         let bias = if E::BIASED { w.bias(seg) } else { Vec::new() };
         blocks.par_iter().enumerate().for_each(|(k, block)| {
-            of(block).par_chunks(per * band).enumerate().for_each_init(
-                || vec![0u64; band * count],
-                |sums, (i, data)| {
-                    let sums = &mut sums[..data.len() / per * count];
+            (0..D.div_ceil(band)).into_par_iter().for_each_init(
+                || (vec![0u64; band * count], Vec::new()),
+                |(sums, scratch), i| {
+                    let elements = band.min(D - i * band);
+                    let data = of(block, i * band * per, elements * per, scratch);
+                    let sums = &mut sums[..elements * count];
                     sums.fill(0);
                     tile_on(simd, data, per, seg, w, &bias, count, sums);
                     for (j, s) in sums.chunks_exact(count).enumerate() {
@@ -408,7 +550,7 @@ impl RayonFetch {
         let t = Instant::now();
         let p = Shared::new(&mut partial);
         // SAFETY (both passes): a tile owns its columns, so no two threads touch the same element.
-        self.pass(&blocks, |b| &b.cells[..], rows, self.tuning.band, self.tuning.seg, selection, count, |c, sums| {
+        self.pass(&blocks, cells_of, rows, self.tuning.band, self.tuning.seg, selection, count, |c, sums| {
             for (g, &s) in sums.iter().enumerate() {
                 unsafe { p.set(g * cols + c, s) }
             }
@@ -416,7 +558,7 @@ impl RayonFetch {
         let scan = ms(t.elapsed());
         let t = Instant::now();
         let out = Shared::new(&mut coefficients);
-        self.pass(&blocks, |b| &b.matrix[..], KEY_WORDS, self.tuning.pband, self.tuning.pseg, keys, count, |c, sums| {
+        self.pass(&blocks, matrix_of, KEY_WORDS, self.tuning.pband, self.tuning.pseg, keys, count, |c, sums| {
             for (g, &s) in sums.iter().enumerate() {
                 let v = unsafe { p.get(g * cols + c) }.wrapping_add(s) & MASK54;
                 unsafe { out.set(g * cols + c, ((v + (1 << 31)) >> 32) as u32 & 0x3f_ffff) }
@@ -451,17 +593,17 @@ impl RayonFetch {
     pub fn first_pass(&self, requests: &[u8], count: usize) -> Result<Vec<u64>, String> {
         let each = self.check(requests, count)?;
         let w = self.selection(requests, each);
-        Ok(self.words(|b| &b.cells[..], self.shape.rows, self.tuning.band, self.tuning.seg, &w, count))
+        Ok(self.words(cells_of, self.shape.rows, self.tuning.band, self.tuning.seg, &w, count))
     }
 
     /// The packing product alone, unrounded: `[request][column]`, each block's `H_k · K mod 2^54`.
     pub fn packing_product(&self, requests: &[u8], count: usize) -> Result<Vec<u64>, String> {
         let each = self.check(requests, count)?;
         let w = self.keys(requests, each);
-        Ok(self.words(|b| &b.matrix[..], KEY_WORDS, self.tuning.pband, self.tuning.pseg, &w, count))
+        Ok(self.words(matrix_of, KEY_WORDS, self.tuning.pband, self.tuning.pseg, &w, count))
     }
 
-    fn words<E: Element>(&self, of: impl Fn(&Block) -> &[E] + Sync, per: usize, band: usize, seg: usize, w: &Words, count: usize) -> Vec<u64> {
+    fn words<E: Element + Send>(&self, of: impl for<'a> Fn(&'a Block, usize, usize, &'a mut Vec<E>) -> &'a [E] + Sync, per: usize, band: usize, seg: usize, w: &Words, count: usize) -> Vec<u64> {
         let cols = self.shape.cols;
         let mut out = vec![0u64; count * cols];
         let o = Shared::new(&mut out);

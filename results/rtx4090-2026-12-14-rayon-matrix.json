@@ -1,0 +1,788 @@
+{
+ "machine": "RTX 40 host (Ryzen 7 7700X, 8 cores / 16 threads, AVX-512 VBMI)",
+ "date": "2026-12-14",
+ "what": "rayon_fetch with the compiled matrices bit-packed at 27 bits (matrix=27, the default on this CPU) and as 32-bit words (matrix=32), and cpu_fetch, back to back, twice; median of 9 calls each",
+ "load": "The host was shared and never idle: other users' processes took 1.2 to 16.7 cores before a run (othersCpu, percent of one core). waited 300s; others' CPU 1672%; load 8.00 12.40 9.28 6/1776 3635853. end; others' CPU 192%; load 20.31 16.93 11.92 3/1110 3653573",
+ "runs": [
+  {
+   "round": 1,
+   "size": "10m",
+   "path": "cpu_fetch",
+   "othersCpu": "718%",
+   "result": {
+    "ok": true,
+    "backend": "cpu",
+    "rows": 14336,
+    "cols": 34816,
+    "cells": 499122176,
+    "colBlocks": 17,
+    "residentBytes": 1480097928,
+    "databaseBytes": 998244352,
+    "coefficientBytes": 481853576,
+    "matrixStorage": "packed27",
+    "cpu": "rayon 16 threads",
+    "rayonThreads": 16,
+    "uploadMs": null,
+    "buildMs": 9067.37,
+    "runs": 9,
+    "timing": {
+     "1": {
+      "wallMs": {
+       "min": 65.744,
+       "median": 68.273,
+       "max": 72.341
+      },
+      "execMedianMs": {
+       "unpack": null,
+       "scan": null,
+       "pack": null,
+       "finish": null,
+       "total": null
+      },
+      "execMeasured": 0,
+      "cpuStagesMedianMs": {
+       "deserialize": 0.442,
+       "scan": 44.56,
+       "pack": 22.975,
+       "serialize": 0.57
+      }
+     },
+     "32": {
+      "wallMs": {
+       "min": 2127.944,
+       "median": 2200.733,
+       "max": 2350.877
+      },
+      "execMedianMs": {
+       "unpack": null,
+       "scan": null,
+       "pack": null,
+       "finish": null,
+       "total": null
+      },
+      "execMeasured": 0,
+      "cpuStagesMedianMs": {
+       "deserialize": 15.016,
+       "scan": 1427.404,
+       "pack": 737.116,
+       "serialize": 20.804
+      }
+     }
+    }
+   }
+  },
+  {
+   "round": 1,
+   "size": "10m",
+   "path": "rayon_fetch",
+   "othersCpu": "1017%",
+   "result": {
+    "ok": true,
+    "backend": "rayon",
+    "simd": "avx512",
+    "rows": 14336,
+    "cols": 34816,
+    "cells": 499122176,
+    "colBlocks": 17,
+    "tableBytes": 998244352,
+    "residentBytes": 1479540872,
+    "callBytes": 18087936,
+    "rayonThreads": 16,
+    "logicalCpus": 16,
+    "tuning": "band=16,seg=2048,pband=16,pseg=0,matrix=27",
+    "matrixStorage": "packed27",
+    "buildMs": 12315.82,
+    "uploadMs": 945.85,
+    "writeBlockMs": 60.917,
+    "installMs": 3.4685,
+    "runs": 9,
+    "answersEqual": 32,
+    "comparedWithDump": false,
+    "checked": [
+     "answers of a call of 32, of 1 and of 5",
+     "first pass unrounded",
+     "packing product unrounded",
+     "write_block of a changed block",
+     "block installed back"
+    ],
+    "calls": {
+     "1": {
+      "wallMs": {
+       "min": 67.576,
+       "median": 68.977,
+       "max": 71.996
+      },
+      "kernelMs": 68.436,
+      "scanMs": 44.892,
+      "packMs": 23.699,
+      "parseMs": 0.047,
+      "hashMs": 0.054,
+      "serializeMs": 0.102
+     },
+     "32": {
+      "wallMs": {
+       "min": 275.903,
+       "median": 294.498,
+       "max": 308.216
+      },
+      "kernelMs": 292.411,
+      "scanMs": 222.597,
+      "packMs": 71.122,
+      "parseMs": 0.629,
+      "hashMs": 0.37,
+      "serializeMs": 0.519
+     }
+    }
+   }
+  },
+  {
+   "round": 1,
+   "size": "10m",
+   "path": "rayon_fetch",
+   "othersCpu": "403%",
+   "result": {
+    "ok": true,
+    "backend": "rayon",
+    "simd": "avx512",
+    "rows": 14336,
+    "cols": 34816,
+    "cells": 499122176,
+    "colBlocks": 17,
+    "tableBytes": 998244352,
+    "residentBytes": 1568669696,
+    "callBytes": 18087936,
+    "rayonThreads": 16,
+    "logicalCpus": 16,
+    "tuning": "band=16,seg=2048,pband=16,pseg=0,matrix=32",
+    "matrixStorage": "i32",
+    "buildMs": 9624.27,
+    "uploadMs": 743.11,
+    "writeBlockMs": 14.348,
+    "installMs": 0.0024,
+    "runs": 9,
+    "answersEqual": 32,
+    "comparedWithDump": false,
+    "checked": [
+     "answers of a call of 32, of 1 and of 5",
+     "first pass unrounded",
+     "packing product unrounded",
+     "write_block of a changed block",
+     "block installed back"
+    ],
+    "calls": {
+     "1": {
+      "wallMs": {
+       "min": 71.278,
+       "median": 74.5,
+       "max": 76.485
+      },
+      "kernelMs": 74.329,
+      "scanMs": 47.146,
+      "packMs": 26.838,
+      "parseMs": 0.046,
+      "hashMs": 0.047,
+      "serializeMs": 0.092
+     },
+     "32": {
+      "wallMs": {
+       "min": 261.781,
+       "median": 274.314,
+       "max": 286.223
+      },
+      "kernelMs": 271.933,
+      "scanMs": 208.263,
+      "packMs": 62.325,
+      "parseMs": 0.953,
+      "hashMs": 0.48,
+      "serializeMs": 0.565
+     }
+    }
+   }
+  },
+  {
+   "round": 1,
+   "size": "1m",
+   "path": "cpu_fetch",
+   "othersCpu": "1148%",
+   "result": {
+    "ok": true,
+    "backend": "cpu",
+    "rows": 4096,
+    "cols": 12288,
+    "cells": 50331648,
+    "colBlocks": 6,
+    "residentBytes": 270729264,
+    "databaseBytes": 100663296,
+    "coefficientBytes": 170065968,
+    "matrixStorage": "packed27",
+    "cpu": "rayon 16 threads",
+    "rayonThreads": 16,
+    "uploadMs": null,
+    "buildMs": 1928.94,
+    "runs": 9,
+    "timing": {
+     "1": {
+      "wallMs": {
+       "min": 12.399,
+       "median": 12.585,
+       "max": 14.195
+      },
+      "execMedianMs": {
+       "unpack": null,
+       "scan": null,
+       "pack": null,
+       "finish": null,
+       "total": null
+      },
+      "execMeasured": 0,
+      "cpuStagesMedianMs": {
+       "deserialize": 0.186,
+       "scan": 4.605,
+       "pack": 7.767,
+       "serialize": 0.15
+      }
+     },
+     "32": {
+      "wallMs": {
+       "min": 400.989,
+       "median": 408.276,
+       "max": 418.006
+      },
+      "execMedianMs": {
+       "unpack": null,
+       "scan": null,
+       "pack": null,
+       "finish": null,
+       "total": null
+      },
+      "execMeasured": 0,
+      "cpuStagesMedianMs": {
+       "deserialize": 6.291,
+       "scan": 147.399,
+       "pack": 249.79,
+       "serialize": 4.961
+      }
+     }
+    }
+   }
+  },
+  {
+   "round": 1,
+   "size": "1m",
+   "path": "rayon_fetch",
+   "othersCpu": "1642%",
+   "result": {
+    "ok": true,
+    "backend": "rayon",
+    "simd": "avx512",
+    "rows": 4096,
+    "cols": 12288,
+    "cells": 50331648,
+    "colBlocks": 6,
+    "tableBytes": 100663296,
+    "residentBytes": 270532656,
+    "callBytes": 6815744,
+    "rayonThreads": 16,
+    "logicalCpus": 16,
+    "tuning": "band=16,seg=2048,pband=16,pseg=0,matrix=27",
+    "matrixStorage": "packed27",
+    "buildMs": 3618.09,
+    "uploadMs": 282.07,
+    "writeBlockMs": 29.877,
+    "installMs": 0.0026,
+    "runs": 9,
+    "answersEqual": 32,
+    "comparedWithDump": false,
+    "checked": [
+     "answers of a call of 32, of 1 and of 5",
+     "first pass unrounded",
+     "packing product unrounded",
+     "write_block of a changed block",
+     "block installed back"
+    ],
+    "calls": {
+     "1": {
+      "wallMs": {
+       "min": 11.348,
+       "median": 12.083,
+       "max": 13.146
+      },
+      "kernelMs": 11.979,
+      "scanMs": 4.464,
+      "packMs": 7.513,
+      "parseMs": 0.03,
+      "hashMs": 0.025,
+      "serializeMs": 0.037
+     },
+     "32": {
+      "wallMs": {
+       "min": 42.257,
+       "median": 43.821,
+       "max": 45.402
+      },
+      "kernelMs": 42.672,
+      "scanMs": 19.652,
+      "packMs": 22.486,
+      "parseMs": 0.271,
+      "hashMs": 0.117,
+      "serializeMs": 0.21
+     }
+    }
+   }
+  },
+  {
+   "round": 1,
+   "size": "1m",
+   "path": "rayon_fetch",
+   "othersCpu": "1287%",
+   "result": {
+    "ok": true,
+    "backend": "rayon",
+    "simd": "avx512",
+    "rows": 4096,
+    "cols": 12288,
+    "cells": 50331648,
+    "colBlocks": 6,
+    "tableBytes": 100663296,
+    "residentBytes": 301989888,
+    "callBytes": 6815744,
+    "rayonThreads": 16,
+    "logicalCpus": 16,
+    "tuning": "band=16,seg=2048,pband=16,pseg=0,matrix=32",
+    "matrixStorage": "i32",
+    "buildMs": 2347.19,
+    "uploadMs": 147.64,
+    "writeBlockMs": 21.098,
+    "installMs": 2.1809,
+    "runs": 9,
+    "answersEqual": 32,
+    "comparedWithDump": false,
+    "checked": [
+     "answers of a call of 32, of 1 and of 5",
+     "first pass unrounded",
+     "packing product unrounded",
+     "write_block of a changed block",
+     "block installed back"
+    ],
+    "calls": {
+     "1": {
+      "wallMs": {
+       "min": 12.119,
+       "median": 12.498,
+       "max": 12.84
+      },
+      "kernelMs": 12.409,
+      "scanMs": 4.254,
+      "packMs": 8.128,
+      "parseMs": 0.026,
+      "hashMs": 0.022,
+      "serializeMs": 0.034
+     },
+     "32": {
+      "wallMs": {
+       "min": 42.831,
+       "median": 45.254,
+       "max": 57.124
+      },
+      "kernelMs": 44.414,
+      "scanMs": 21.284,
+      "packMs": 22.692,
+      "parseMs": 0.255,
+      "hashMs": 0.111,
+      "serializeMs": 0.191
+     }
+    }
+   }
+  },
+  {
+   "round": 2,
+   "size": "10m",
+   "path": "cpu_fetch",
+   "othersCpu": "241%",
+   "result": {
+    "ok": true,
+    "backend": "cpu",
+    "rows": 14336,
+    "cols": 34816,
+    "cells": 499122176,
+    "colBlocks": 17,
+    "residentBytes": 1480097928,
+    "databaseBytes": 998244352,
+    "coefficientBytes": 481853576,
+    "matrixStorage": "packed27",
+    "cpu": "rayon 16 threads",
+    "rayonThreads": 16,
+    "uploadMs": null,
+    "buildMs": 5953.81,
+    "runs": 9,
+    "timing": {
+     "1": {
+      "wallMs": {
+       "min": 62.167,
+       "median": 63.677,
+       "max": 64.918
+      },
+      "execMedianMs": {
+       "unpack": null,
+       "scan": null,
+       "pack": null,
+       "finish": null,
+       "total": null
+      },
+      "execMeasured": 0,
+      "cpuStagesMedianMs": {
+       "deserialize": 0.421,
+       "scan": 41.623,
+       "pack": 21.081,
+       "serialize": 0.605
+      }
+     },
+     "32": {
+      "wallMs": {
+       "min": 1967.875,
+       "median": 2024.691,
+       "max": 2144.988
+      },
+      "execMedianMs": {
+       "unpack": null,
+       "scan": null,
+       "pack": null,
+       "finish": null,
+       "total": null
+      },
+      "execMeasured": 0,
+      "cpuStagesMedianMs": {
+       "deserialize": 13.887,
+       "scan": 1319.786,
+       "pack": 670.715,
+       "serialize": 18.714
+      }
+     }
+    }
+   }
+  },
+  {
+   "round": 2,
+   "size": "10m",
+   "path": "rayon_fetch",
+   "othersCpu": "205%",
+   "result": {
+    "ok": true,
+    "backend": "rayon",
+    "simd": "avx512",
+    "rows": 14336,
+    "cols": 34816,
+    "cells": 499122176,
+    "colBlocks": 17,
+    "tableBytes": 998244352,
+    "residentBytes": 1479540872,
+    "callBytes": 18087936,
+    "rayonThreads": 16,
+    "logicalCpus": 16,
+    "tuning": "band=16,seg=2048,pband=16,pseg=0,matrix=27",
+    "matrixStorage": "packed27",
+    "buildMs": 8200.46,
+    "uploadMs": 1002.06,
+    "writeBlockMs": 52.779,
+    "installMs": 3.207,
+    "runs": 9,
+    "answersEqual": 32,
+    "comparedWithDump": false,
+    "checked": [
+     "answers of a call of 32, of 1 and of 5",
+     "first pass unrounded",
+     "packing product unrounded",
+     "write_block of a changed block",
+     "block installed back"
+    ],
+    "calls": {
+     "1": {
+      "wallMs": {
+       "min": 61.4,
+       "median": 62.112,
+       "max": 63.455
+      },
+      "kernelMs": 61.961,
+      "scanMs": 42.067,
+      "packMs": 20.229,
+      "parseMs": 0.053,
+      "hashMs": 0.056,
+      "serializeMs": 0.064
+     },
+     "32": {
+      "wallMs": {
+       "min": 236.382,
+       "median": 242.348,
+       "max": 246.645
+      },
+      "kernelMs": 240.51,
+      "scanMs": 182.971,
+      "packMs": 56.471,
+      "parseMs": 0.58,
+      "hashMs": 0.235,
+      "serializeMs": 0.354
+     }
+    }
+   }
+  },
+  {
+   "round": 2,
+   "size": "10m",
+   "path": "rayon_fetch",
+   "othersCpu": "115%",
+   "result": {
+    "ok": true,
+    "backend": "rayon",
+    "simd": "avx512",
+    "rows": 14336,
+    "cols": 34816,
+    "cells": 499122176,
+    "colBlocks": 17,
+    "tableBytes": 998244352,
+    "residentBytes": 1568669696,
+    "callBytes": 18087936,
+    "rayonThreads": 16,
+    "logicalCpus": 16,
+    "tuning": "band=16,seg=2048,pband=16,pseg=0,matrix=32",
+    "matrixStorage": "i32",
+    "buildMs": 8045.31,
+    "uploadMs": 751.01,
+    "writeBlockMs": 15.352,
+    "installMs": 0.0029,
+    "runs": 9,
+    "answersEqual": 32,
+    "comparedWithDump": false,
+    "checked": [
+     "answers of a call of 32, of 1 and of 5",
+     "first pass unrounded",
+     "packing product unrounded",
+     "write_block of a changed block",
+     "block installed back"
+    ],
+    "calls": {
+     "1": {
+      "wallMs": {
+       "min": 65.843,
+       "median": 67.232,
+       "max": 69.027
+      },
+      "kernelMs": 66.996,
+      "scanMs": 43.28,
+      "packMs": 23.746,
+      "parseMs": 0.085,
+      "hashMs": 0.046,
+      "serializeMs": 0.098
+     },
+     "32": {
+      "wallMs": {
+       "min": 245.176,
+       "median": 252.358,
+       "max": 253.927
+      },
+      "kernelMs": 250.567,
+      "scanMs": 192.56,
+      "packMs": 56.382,
+      "parseMs": 0.514,
+      "hashMs": 0.253,
+      "serializeMs": 0.417
+     }
+    }
+   }
+  },
+  {
+   "round": 2,
+   "size": "1m",
+   "path": "cpu_fetch",
+   "othersCpu": "239%",
+   "result": {
+    "ok": true,
+    "backend": "cpu",
+    "rows": 4096,
+    "cols": 12288,
+    "cells": 50331648,
+    "colBlocks": 6,
+    "residentBytes": 270729264,
+    "databaseBytes": 100663296,
+    "coefficientBytes": 170065968,
+    "matrixStorage": "packed27",
+    "cpu": "rayon 16 threads",
+    "rayonThreads": 16,
+    "uploadMs": null,
+    "buildMs": 1641.27,
+    "runs": 9,
+    "timing": {
+     "1": {
+      "wallMs": {
+       "min": 10.762,
+       "median": 11.148,
+       "max": 12.267
+      },
+      "execMedianMs": {
+       "unpack": null,
+       "scan": null,
+       "pack": null,
+       "finish": null,
+       "total": null
+      },
+      "execMeasured": 0,
+      "cpuStagesMedianMs": {
+       "deserialize": 0.184,
+       "scan": 3.902,
+       "pack": 6.955,
+       "serialize": 0.125
+      }
+     },
+     "32": {
+      "wallMs": {
+       "min": 363.802,
+       "median": 374.884,
+       "max": 384.416
+      },
+      "execMedianMs": {
+       "unpack": null,
+       "scan": null,
+       "pack": null,
+       "finish": null,
+       "total": null
+      },
+      "execMeasured": 0,
+      "cpuStagesMedianMs": {
+       "deserialize": 6.195,
+       "scan": 130.062,
+       "pack": 233.485,
+       "serialize": 4.812
+      }
+     }
+    }
+   }
+  },
+  {
+   "round": 2,
+   "size": "1m",
+   "path": "rayon_fetch",
+   "othersCpu": "318%",
+   "result": {
+    "ok": true,
+    "backend": "rayon",
+    "simd": "avx512",
+    "rows": 4096,
+    "cols": 12288,
+    "cells": 50331648,
+    "colBlocks": 6,
+    "tableBytes": 100663296,
+    "residentBytes": 270532656,
+    "callBytes": 6815744,
+    "rayonThreads": 16,
+    "logicalCpus": 16,
+    "tuning": "band=16,seg=2048,pband=16,pseg=0,matrix=27",
+    "matrixStorage": "packed27",
+    "buildMs": 2459.11,
+    "uploadMs": 187.0,
+    "writeBlockMs": 26.161,
+    "installMs": 0.002,
+    "runs": 9,
+    "answersEqual": 32,
+    "comparedWithDump": false,
+    "checked": [
+     "answers of a call of 32, of 1 and of 5",
+     "first pass unrounded",
+     "packing product unrounded",
+     "write_block of a changed block",
+     "block installed back"
+    ],
+    "calls": {
+     "1": {
+      "wallMs": {
+       "min": 10.997,
+       "median": 11.71,
+       "max": 12.864
+      },
+      "kernelMs": 11.633,
+      "scanMs": 4.163,
+      "packMs": 7.381,
+      "parseMs": 0.024,
+      "hashMs": 0.024,
+      "serializeMs": 0.036
+     },
+     "32": {
+      "wallMs": {
+       "min": 42.773,
+       "median": 47.436,
+       "max": 49.983
+      },
+      "kernelMs": 46.344,
+      "scanMs": 21.314,
+      "packMs": 23.451,
+      "parseMs": 0.279,
+      "hashMs": 0.144,
+      "serializeMs": 0.301
+     }
+    }
+   }
+  },
+  {
+   "round": 2,
+   "size": "1m",
+   "path": "rayon_fetch",
+   "othersCpu": "263%",
+   "result": {
+    "ok": true,
+    "backend": "rayon",
+    "simd": "avx512",
+    "rows": 4096,
+    "cols": 12288,
+    "cells": 50331648,
+    "colBlocks": 6,
+    "tableBytes": 100663296,
+    "residentBytes": 301989888,
+    "callBytes": 6815744,
+    "rayonThreads": 16,
+    "logicalCpus": 16,
+    "tuning": "band=16,seg=2048,pband=16,pseg=0,matrix=32",
+    "matrixStorage": "i32",
+    "buildMs": 2354.04,
+    "uploadMs": 139.75,
+    "writeBlockMs": 19.47,
+    "installMs": 2.1172,
+    "runs": 9,
+    "answersEqual": 32,
+    "comparedWithDump": false,
+    "checked": [
+     "answers of a call of 32, of 1 and of 5",
+     "first pass unrounded",
+     "packing product unrounded",
+     "write_block of a changed block",
+     "block installed back"
+    ],
+    "calls": {
+     "1": {
+      "wallMs": {
+       "min": 11.475,
+       "median": 11.986,
+       "max": 13.723
+      },
+      "kernelMs": 11.892,
+      "scanMs": 4.091,
+      "packMs": 7.819,
+      "parseMs": 0.022,
+      "hashMs": 0.022,
+      "serializeMs": 0.031
+     },
+     "32": {
+      "wallMs": {
+       "min": 39.071,
+       "median": 40.55,
+       "max": 46.779
+      },
+      "kernelMs": 39.895,
+      "scanMs": 19.582,
+      "packMs": 20.117,
+      "parseMs": 0.211,
+      "hashMs": 0.097,
+      "serializeMs": 0.145
+     }
+    }
+   }
+  }
+ ]
+}
