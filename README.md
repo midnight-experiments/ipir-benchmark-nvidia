@@ -37,7 +37,11 @@ cd ipir-benchmark-nvidia
   the command and stops. It never installs a GPU driver.
 - `--cuda` adds the CUDA columns. It needs the CUDA driver library and NVRTC ([docs/hosts.md](docs/hosts.md)).
 - `--steps LIST --merge FILE` measures only some steps again (`build`, `redimension`, `update1`, `update6`, `native`,
-  `fetch`, `update6cuda`, `update6metal`) and puts them into a copy of an earlier result file of the same machine.
+  `fetch`, `update6cuda`, `update6metal`, `fetchrayon`, `update6rayon`) and puts them into a copy of an earlier
+  result file of the same machine.
+- The run also measures a server on the CPU alone (the Rayon columns): the fetch step runs `rayon_fetch`, and
+  `update6rayon` runs `rayon_budget`. `--steps fetchrayon,update6rayon --merge FILE` measures only those two, with no
+  GPU work.
 - On macOS the run also builds and measures the native Metal kernels in `metal/`: the block build, the fetch and
   the update while answering.
 - On an NVIDIA GPU without resizable BAR, `bench.sh` builds and loads the Vulkan layer of
@@ -48,9 +52,9 @@ Then write the tables from the machines' result files, here the three files on `
 
 ```sh
 .tools/deno/deno run --allow-read --allow-write bench/summary.ts --out REPORT.md --readme README.md --cpu M4 \
-  "results/m4-max-2026-11-27-report.json=M4" \
-  "results/pop-os-2026-11-27-report.json=RTX 20" \
-  "results/rtx4090-2026-11-27-report.json=RTX 40"
+  "results/m4-max-2026-12-03-report.json=M4" \
+  "results/pop-os-2026-12-03-report.json=RTX 20" \
+  "results/rtx4090-2026-12-03-report.json=RTX 40"
 ```
 
 This writes [`REPORT.md`](REPORT.md) and the table under [Quick results summary](#quick-results-summary). No figure
@@ -133,6 +137,7 @@ block is 2,048 of its columns.
 | Path | Machines | Build from scratch | Update | Fetch |
 |---|---|---|---|---|
 | CPU: the IPIR+SP crates with patch 0002 | M4, as the reference | yes | yes | yes |
+| Rayon: this repository's fetch on the CPU alone, on a Rayon pool | M4, and the Ryzen CPUs of the RTX 20 and RTX 40 hosts | the CPU path's code | yes: built by the CPU path's code and installed into the matrix that the CPU answers from | yes, all the requests of a call in one pass |
 | WebGPU: Deno 2.7.5, on Metal on the Mac and on Vulkan on NVIDIA | M4, RTX 20, RTX 40 | yes | yes | yes, both steps on the GPU |
 | Native Metal: `metal/` | M4 | computing only | yes: built on the GPU and installed into the matrix that answers | yes, both steps on the GPU, all the requests of a call in one pass |
 | CUDA: this repository's kernels | RTX 20, RTX 40 | computing only | yes, as Metal | yes, as Metal |
@@ -143,12 +148,18 @@ block is 2,048 of its columns.
 - The CUDA build is this repository's port of the Metal build. The CUDA fetch is its port of the WebGPU fetch, with
   64-bit integers where WebGPU's shader language has only 32-bit ones, and the Metal fetch is a port of the CUDA
   one. The two native fetches share the host code that reads requests and writes answers.
+- The Rayon path is a server with no GPU. The CPU path already builds column blocks on Rayon, so a Rayon column's
+  build and 1× update are the CPU path's figures on that machine. What is new is the fetch: the CPU path answers one
+  request after another and reads the whole matrix from memory for each; the Rayon fetch multiplies a tile of the
+  matrix by every request of the call while the tile is in the CPU's cache, with the arithmetic of the CUDA and Metal
+  kernels. It is measured on all three machines. The "Rayon RTX 20" and "Rayon RTX 40" columns are named for their
+  host and use no GPU: they are the Ryzen 7 2700X (AVX2) and the Ryzen 7 7700X (AVX-512).
 - Upstream's CUDA kernel is measured as it is, in two more columns of the report's fetch tables. It is not in the
   table below.
 - Every GPU result is compared with the CPU's: answers byte for byte, built blocks by a SHA-256 digest over every
   output word.
 
-That is 7 columns (one CPU, one Metal, three WebGPU, two CUDA) by 7 rows by 2 sizes: 98 cells.
+That is 10 columns (one CPU, three Rayon, one Metal, three WebGPU, two CUDA) by 7 rows by 2 sizes: 140 cells.
 
 The full run tests other combinations: 16 table shapes from 2048 × 2048 to 32768 × 32768, the six tables at the
 chain's current size, the CPU compile with the stock crates and with patch 0002, a block's work at 2, 5 and 10 calls
@@ -157,26 +168,26 @@ a second, and a CPU backend ([docs/full-run.md](docs/full-run.md)).
 ## Quick results summary
 
 <!-- report-summary:start -->
-| Operation | Values | CPU M4 | Metal M4 | WebGPU M4 | WebGPU RTX 20 | WebGPU RTX 40 | CUDA RTX 20 | CUDA RTX 40 |
-|---|---|---|---|---|---|---|---|---|
-| Build from scratch | 1M | 622 ms | 78.1 ms\* | 305 ms | 307 ms | 154 ms | 116 ms\* | 57.5 ms\* |
-| Build from scratch | 10M | 2.44 s | 250 ms\* | 966 ms | 1.34 s | 495 ms | 443 ms\* | 317 ms\* |
-| Update, 1×: one column block | 1M | 101 ms | 28.4 ms | 61.5 ms | 59.3 ms | 47.9 ms | 41.8 ms | 23.1 ms |
-| Update, 1×: one column block | 10M | 121 ms | 30.9 ms | 66.9 ms | 71.1 ms | 45.1 ms | 52.4 ms | 34.2 ms |
-| Update, 6×: one chain block | 1M | 544 ms (9.1 %) | 95.6 ms (1.6 %) | 266 ms (4.4 %) | 252 ms (4.2 %) | 353 ms (5.9 %) | 113 ms (1.9 %) | 40.6 ms (0.7 %) |
-| Update, 6×: one chain block | 10M | 627 ms (10.4 %) | 156 ms (2.6 %) | 264 ms (4.4 %) | does not fit; 268 ms (4.5 %) at 8M | 384 ms (6.4 %) | does not fit; 142 ms (2.4 %) at 5M | 58.9 ms (1.0 %) |
-| Fetch 1 | 1M | 2.4 ms | 0.8 ms | 15.3 ms | 13.2 ms | 12.2 ms | 1.1 ms | 0.4 ms |
-| Fetch 1 | 10M | 11.4 ms | 3.4 ms | 18.3 ms | 18.5 ms | 14.5 ms | 5.4 ms | 1.8 ms |
-| Fetch 32 | 1M | 77.0 ms | 7.3 ms | 25.2 ms | 25.8 ms | 15.6 ms | 7.9 ms | 1.6 ms |
-| Fetch 32 | 10M | 382 ms | 37.8 ms | 72.5 ms | 81.9 ms | 25.9 ms | 30.3 ms | 6.8 ms |
-| Calls of 1 per second | 1M | 428 | 1292 | 546 | 416 | 846 | 953 | 2671 |
-| Calls of 1 per second | 10M | 90.9 | 286 | 228 | 158 | 407 | 190 | 561 |
-| Calls of 32 per second | 1M | 12.6 (403 values) | 145 (4,628 values) | 71.5 (2,288 values) | 63.5 (2,034 values) | 235 (7,533 values) | 147 (4,699 values) | 695 (22,227 values) |
-| Calls of 32 per second | 10M | 2.6 (83 values) | 26.6 (852 values) | 16.8 (537 values) | 13.3 (425 values) | 67.9 (2,172 values) | 27.0 (864 values) | 160 (5,111 values) |
+| Operation | Values | CPU M4 | Rayon M4 | Rayon RTX 20 | Rayon RTX 40 | Metal M4 | WebGPU M4 | WebGPU RTX 20 | WebGPU RTX 40 | CUDA RTX 20 | CUDA RTX 40 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Build from scratch | 1M | 622 ms | 622 ms | 2.37 s | 1.46 s | 78.1 ms\* | 305 ms | 307 ms | 154 ms | 116 ms\* | 57.5 ms\* |
+| Build from scratch | 10M | 2.44 s | 2.44 s | 7.97 s | 5.21 s | 250 ms\* | 966 ms | 1.34 s | 495 ms | 443 ms\* | 317 ms\* |
+| Update, 1×: one column block | 1M | 101 ms | 101 ms | 382 ms | 228 ms | 28.4 ms | 61.5 ms | 59.3 ms | 47.9 ms | 41.8 ms | 23.1 ms |
+| Update, 1×: one column block | 10M | 121 ms | 121 ms | 500 ms | 287 ms | 30.9 ms | 66.9 ms | 71.1 ms | 45.1 ms | 52.4 ms | 34.2 ms |
+| Update, 6×: one chain block | 1M | 544 ms (9.1 %) | 567 ms (9.4 %) | 2.19 s (36.5 %) | 1.76 s (29.3 %) | 95.6 ms (1.6 %) | 266 ms (4.4 %) | 252 ms (4.2 %) | 353 ms (5.9 %) | 113 ms (1.9 %) | 40.6 ms (0.7 %) |
+| Update, 6×: one chain block | 10M | 627 ms (10.4 %) | 953 ms (15.9 %) | 3.90 s (65.0 %) | 1.92 s (32.0 %) | 156 ms (2.6 %) | 264 ms (4.4 %) | does not fit; 268 ms (4.5 %) at 8M | 384 ms (6.4 %) | does not fit; 142 ms (2.4 %) at 5M | 58.9 ms (1.0 %) |
+| Fetch 1 | 1M | 2.4 ms | 1.4 ms | 10.3 ms | 11.4 ms | 0.8 ms | 15.3 ms | 13.2 ms | 12.2 ms | 1.1 ms | 0.4 ms |
+| Fetch 1 | 10M | 11.4 ms | 6.9 ms | 51.2 ms | 63.4 ms | 3.4 ms | 18.3 ms | 18.5 ms | 14.5 ms | 5.4 ms | 1.8 ms |
+| Fetch 32 | 1M | 77.0 ms | 20.5 ms | 131 ms | 39.0 ms | 7.3 ms | 25.2 ms | 25.8 ms | 15.6 ms | 7.9 ms | 1.6 ms |
+| Fetch 32 | 10M | 382 ms | 140 ms | 806 ms | 236 ms | 37.8 ms | 72.5 ms | 81.9 ms | 25.9 ms | 30.3 ms | 6.8 ms |
+| Calls of 1 per second | 1M | 428 | 790 | 102 | 90.8 | 1292 | 546 | 416 | 846 | 953 | 2671 |
+| Calls of 1 per second | 10M | 90.9 | 124 | 20.1 | 18.3 | 286 | 228 | 158 | 407 | 190 | 561 |
+| Calls of 32 per second | 1M | 12.6 (403 values) | 43.4 (1,389 values) | 8.0 (255 values) | 26.5 (847 values) | 145 (4,628 values) | 71.5 (2,288 values) | 63.5 (2,034 values) | 235 (7,533 values) | 147 (4,699 values) | 695 (22,227 values) |
+| Calls of 32 per second | 10M | 2.6 (83 values) | 6.2 (198 values) | 1.3 (40 values) | 4.2 (135 values) | 26.6 (852 values) | 16.8 (537 values) | 13.3 (425 values) | 67.9 (2,172 values) | 27.0 (864 values) | 160 (5,111 values) |
 
 \* Computing only, with native kernels: nothing is installed into a table that answers, and no calls are answered meanwhile.
 
-96 of the 98 cells hold a figure; the others: 2 `does not fit`.
+138 of the 140 cells hold a figure; the others: 2 `does not fit`.
 
 Medians of `./bench.sh --report`: M4 (Apple M4 Max) on 2026-11-26, RTX 20 (RTX 2060 + Ryzen 7 2700X) on 2026-11-26, RTX 40 (RTX 4090 + Ryzen 7 7700X) on 2026-11-27. The 6× rows give the share of the 6 s between two chain blocks in brackets.
 <!-- report-summary:end -->
@@ -193,6 +204,20 @@ Medians of `./bench.sh --report`: M4 (Apple M4 Max) on 2026-11-26, RTX 20 (RTX 2
   252 ms on the RTX 20. Of the 353 ms, 256 ms is computing the six blocks, which the same card does in 50 ms when
   it has just worked: after the idle time between two chain blocks the WebGPU build is five times slower there. The
   CUDA build on that card does not slow after idle. The cause is not known yet.
+- **A server with no GPU (Rayon)**: on the M4's CPU alone, a fetch 32 takes 20.5 ms at 1M and 140 ms at 10M when
+  the call is answered in one pass over the matrix, 3.8 and 2.7 times faster than the CPU path's one request after
+  another (77.0 and 382 ms). At 1M that is faster than WebGPU on the same machine (25.2 ms); Metal there is 2.8 to
+  3.7 times faster still. The 6× update on the CPU alone takes 567 ms at 1M and 953 ms at 10M (9 and 16 % of the
+  6 s), against 544 and 627 ms when a GPU answers: at 10M the build and the answers share the cores, and 8 of 30
+  chain blocks took longer than the 1 s goal.
+- **Rayon on the two Ryzen CPUs**: a fetch 32 is 8 to 9 times faster than the CPU path on the Ryzen 7 7700X (39.0 ms
+  at 1M and 236 ms at 10M, against 351 ms and 1.89 s) and 2.1 to 2.7 times faster on the Ryzen 7 2700X (131 and
+  806 ms, against 349 ms and 1.72 s). A fetch 1 is no faster on either: one request reads the whole matrix once
+  in both paths, and that takes as long as the memory needs to deliver it (10 to 11 ms at 1M, 51 to 63 ms at 10M).
+  On the 7700X it is 7 % slower than the CPU path; the likely cause is the packing matrix, which the CPU path stores
+  there in 27 bits a word and this path in 32. Every card's own fetch is faster than its host's CPU: CUDA by 17 to 35 times for a fetch 32. The 6×
+  update on these CPUs takes 1.8 to 3.9 s: the block build alone is 1.7 to 2.0 s there, over the 1 s goal in every
+  chain block with or without a GPU to answer, and at 10M on the 2700X over the 3 s budget in every one.
 - **Fetch 32**: the native kernels are the fastest path on every machine. CUDA is 2.7 to 10 times faster than WebGPU
   on the same card, and Metal 1.9 to 3.5 times faster than WebGPU on the M4. The M4 with Metal is level with the
   RTX 20 with CUDA at 1M (7.3 against 7.9 ms) and a quarter slower at 10M (37.8 against 30.3 ms). Upstream's CUDA
@@ -242,6 +267,7 @@ needs, what fits on each GPU, and each run's conditions.
 | `ipir/bench/src/bin/` | The CPU programs: `compile_block`, `block_worker`, `pack_digest`, `cpu_fetch`, `cpu_scan`, `cpu_server`, `gpu_build_prep`; and with CUDA `cuda_fetch` (upstream's kernel), `cuda_fetch_native` (this repository's fetch: its checks, its times, its layout sweep), `cuda_budget` (a chain block built and installed while the tables answer), `cuda_build_digest`, `cuda_build_report` | new, adapted from spec 00065's compile checks |
 | `ipir/bench/src/cuda_fetch_native.rs`, `cuda_fetch_native.cu` | A fetch in CUDA: the first pass for all the requests of a call, the packing and the rounding on the GPU, a table that stays on the device, and one column block replaced in place | new: a CUDA port of the fetch in `gpu/ipir.ts` |
 | `ipir/bench/src/fetch_host.rs` | The host's part of a fetch on a GPU, for CUDA and Metal alike: the call's layout, the requests' packed words, the SHA-256, the answers' bytes | new |
+| `ipir/bench/src/rayon_fetch.rs` | A fetch on the CPU alone, on a Rayon pool: the first pass and the packing for all the requests of a call in one pass over the matrix, cut into tiles that stay in the CPU's cache; a column block replaced by swapping a pointer. Its programs are `rayon_fetch` (its checks, its times, its tiling sweep) and `rayon_budget` (a chain block built and installed while the tables answer) | new: the CUDA fetch's design and arithmetic on CPU threads |
 | `ipir/bench/src/packing.rs` | Each column block's compiled packing matrix, computed apart from the server through the crates' public calls | new |
 | `ipir/bench/src/cuda_build.rs`, `cuda_build.cu` | The build of a column block in CUDA: the kernels, compiled at start with NVRTC, and their host side | new: a CUDA port of the kernels in `metal/` |
 | `ipir/bench/src/gpu_prep.rs`, `rns32.rs` | The GPU builds' constant tables for a table shape, and the CPU's stage outputs to check them against | `rns32.rs` from the Metal block build; the rest new |

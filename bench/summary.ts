@@ -5,8 +5,9 @@
  *   deno run --allow-read --allow-write bench/summary.ts [--out REPORT.md] [--readme README.md] [--cpu NAME] FILE=NAME ...
  *
  * `FILE=NAME`: a result file and the machine's short name in the column titles ("M4", "RTX 20"). `--cpu NAME`: the
- * machine whose CPU is the reference column (the first by default). Columns: that CPU; native Metal; WebGPU on every
- * machine; CUDA (this benchmark's kernels) on every machine measured with `--cuda`. The fetch tables add upstream's
+ * machine whose CPU is the reference column (the first by default). Columns: that CPU; Rayon (a server on the CPU
+ * alone, with this benchmark's fetch) on every machine that measured it; native Metal; WebGPU on every machine; CUDA
+ * (this benchmark's kernels) on every machine measured with `--cuda`. The fetch tables add upstream's
  * CUDA kernel on those machines.
  *
  * `--readme FILE`: also writes the figures as one table (a row per operation and size) into FILE, between its
@@ -44,6 +45,8 @@ for (const a of args) {
 const cpu = machines.find((m) => m.name === cpuName) ?? machines[0]!;
 const cudas = machines.filter((m) => m.r.cuda);
 const SIZES = ["1m", "10m"].filter((s) => machines.some((m) => m.r.sizes?.[s]));
+/** The machines that measured the Rayon path: this benchmark's fetch on the CPU alone. */
+const rayons = machines.filter((m) => SIZES.some((s) => m.r.sizes?.[s]?.fetch?.rayon || m.r.sizes?.[s]?.update6?.rayon));
 /** The sizes' names as sets: an update measured at another set says so. */
 const SET_VALUES: Record<string, boolean> = { "1m": true, "10m": true };
 const sizeName = (s: string) => s.toUpperCase();
@@ -67,7 +70,7 @@ function why(step: Any): string {
   return "failed";
 }
 const size = (m: { r: Any }, s: string): Any => m.r.sizes?.[s] ?? null;
-const header = ["Values", `CPU ${cpu.name}`, "Metal M4", ...machines.map((m) => `WebGPU ${m.name}`), ...cudas.map((m) => `CUDA ${m.name}`)];
+const header = ["Values", `CPU ${cpu.name}`, ...rayons.map((m) => `Rayon ${m.name}`), "Metal M4", ...machines.map((m) => `WebGPU ${m.name}`), ...cudas.map((m) => `CUDA ${m.name}`)];
 /** The rows of the README's table: every table of the standard columns that has a name, a row per size. */
 const summary: string[][] = [];
 /**
@@ -78,6 +81,8 @@ function table(
   name: string,
   cells: {
     cpu: (z: Any) => string;
+    /** The Rayon path on a machine that measured it. */
+    rayon: (z: Any) => string;
     webgpu: (z: Any, m: { name: string; r: Any }) => string;
     cuda: (z: Any) => string;
     /** From the Metal machine's native build report (`metal`), or from its whole size (`metalSize`). */
@@ -98,7 +103,7 @@ function table(
         inUse = false;
       }
     };
-    const row = [sizeName(s), on(cpu, () => cells.cpu(size(cpu, s))), (cells.metalSize ? cells.metalSize(metalSizeOf(s)) : cells.metal?.(metalOf(s))) ?? "no code", ...machines.map((m) => on(m, () => cells.webgpu(size(m, s), m))), ...cudas.map((m) => on(m, () => cells.cuda(size(m, s))))];
+    const row = [sizeName(s), on(cpu, () => cells.cpu(size(cpu, s))), ...rayons.map((m) => on(m, () => cells.rayon(size(m, s)))), (cells.metalSize ? cells.metalSize(metalSizeOf(s)) : cells.metal?.(metalOf(s))) ?? "no code", ...machines.map((m) => on(m, () => cells.webgpu(size(m, s), m))), ...cudas.map((m) => on(m, () => cells.cuda(size(m, s))))];
     lines.push(`| ${[...row, ...(cells.upstream ? cudas.map((m) => on(m, () => cells.upstream!(size(m, s)))) : [])].join(" | ")} |`);
     summary.push([name, ...row]);
   }
@@ -148,6 +153,9 @@ L.push(
   "- **Matrix**: the table of all values, rows × columns of cells. One fetch reads one row.",
   "- **Column block**: 2,048 columns of a matrix, the unit that is computed again when data is added.",
   `- **CPU ${cpu.name}**: the vendored crates with patch 0002. **WebGPU**: Deno's WebGPU, on Metal on the Mac and on Vulkan on the NVIDIA cards.`,
+  ...(rayons.length
+    ? ["- **Rayon**: a server on the CPU alone, with no GPU. Its fetch is this benchmark's own, on a Rayon pool of every core: the design of the Metal and CUDA fetch, all the requests of a call in one pass over the matrix. A column block is built by the same code as the CPU column's (the vendored crates with patch 0002, which already run on Rayon), so its build and 1× update are that machine's CPU figures; the 6× update is built and installed while the same CPU answers."]
+    : []),
   "- **Metal** and **CUDA**: this benchmark's own native kernels, the same design on both. A fetch answers all the requests of a call in one pass over the matrix and does the packing on the GPU; a column block is built on the GPU and installed into the matrix that answers.",
   "- **CUDA, upstream's kernel**: the CUDA kernel of the IPIR+SP crates as it is. It does the first pass of a fetch for one request per call; the packing runs on that host's CPU. It has no code for a build or an update.",
   "",
@@ -166,6 +174,7 @@ L.push("## 2. Build a whole matrix from scratch", "");
 L.push("At server start, when a matrix changes its number of rows, and when a matrix is added. Every column block's hint columns and packing matrix are computed from the cells.", "");
 L.push(...table("Build from scratch", {
   cpu: (z) => time(z?.build?.cpuBuildMs) ?? why(z?.build),
+  rayon: (z) => time(z?.build?.cpuBuildMs) ?? why(z?.build),
   webgpu: (z) => (z?.build?.ok ? time(z.build.gpuBuildMs)! : why(z?.build)),
   cuda: (z) => native(z?.cudaBuild, (n) => time(n.build?.wallMs)) ?? NO_GPU,
   metal: (n) => native(n, (x) => time(x.build?.wallMs)),
@@ -179,6 +188,7 @@ L.push("The cost is the same whether one value or many were added, as long as th
 L.push("**1×: one column block of the matrix computed again**", "");
 L.push(...table("Update, 1×: one column block", {
   cpu: (z) => time(z?.update1?.cpu?.wallMs) ?? why(z?.update1?.cpu),
+  rayon: (z) => time(z?.update1?.cpu?.wallMs) ?? why(z?.update1?.cpu),
   webgpu: (z) => {
     const g = z?.update1?.gpu;
     const one = g?.shapes?.[0];
@@ -190,6 +200,7 @@ L.push(...table("Update, 1×: one column block", {
 L.push("", "**6×: one chain block, a column block in each of the six matrices**, while the GPU answers 2 calls a second: the time, and its share of the 6 s between blocks.", "");
 L.push(...table("Update, 6×: one chain block", {
   cpu: (z) => work(z?.update6?.cpu, "pool") ?? why(z?.update6?.cpu),
+  rayon: (z) => work(z?.update6?.rayon, "rayon") ?? why(z?.update6?.rayon),
   webgpu: (z) => {
     const u = z?.update6;
     const w = work(u?.gpu, "gpu");
@@ -207,7 +218,7 @@ L.push(...table("Update, 6×: one chain block", {
   },
   metalSize: (z) => (z?.update6?.metal ? work(z.update6.metal, "metal") ?? why(z.update6.metal) : native(z?.metal, (x) => (x.update6?.wallMs ? pct(x.update6.wallMs) : null))),
 }));
-L.push("", `The CPU column computes the six blocks on a low-priority pool of half the cores and writes them to the GPU that answers. The WebGPU, Metal and CUDA columns compute them on the GPU that answers and install them into its matrices.`, "");
+L.push("", `The CPU column computes the six blocks on a low-priority pool of half the cores and writes them to the GPU that answers. ${rayons.length ? "The Rayon column computes them on the same pool and installs them into matrices that the CPU itself answers from, with no GPU. " : ""}The WebGPU, Metal and CUDA columns compute them on the GPU that answers and install them into its matrices.`, "");
 if (SIZES.some((s) => metalOf(s) || machines.some((m) => size(m, s)?.cudaBuild))) L.push(STAR, "");
 
 for (const [n, title] of [["1", "## 4. Fetch 1 value"], ["32", "## 5. Fetch 32 values (one wallet call)"]] as const) {
@@ -215,6 +226,7 @@ for (const [n, title] of [["1", "## 4. Fetch 1 value"], ["32", "## 5. Fetch 32 v
   L.push(n === "1" ? "One request: the wall time from the request's bytes to the answer's bytes." : "The call every wallet sends: 32 requests, padded so that the server cannot tell how many it needed.", "");
   L.push(...table(n === "1" ? "Fetch 1" : "Fetch 32", {
     cpu: (z) => time(z?.fetch?.cpu?.timing?.[n]?.wallMs?.median) ?? why(z?.fetch?.cpu?.timing ? null : z?.fetch),
+    rayon: (z) => (z?.fetch?.rayon?.ok ? time(z.fetch.rayon.calls?.[n]?.wallMs?.median)! : why(z?.fetch?.rayon)),
     webgpu: (z) => (z?.fetch?.webgpu?.ok ? time(z.fetch.webgpu.timing?.[n]?.wallMs?.median)! : why(z?.fetch?.webgpu)),
     cuda: (z) => (z?.fetch?.cudaNative?.ok ? time(z.fetch.cudaNative.cuda?.[n]?.wallMs?.median)! : why(z?.fetch?.cudaNative)),
     metalSize: (z) => (z?.fetch?.metalNative ? (z.fetch.metalNative.ok ? time(z.fetch.metalNative.cuda?.[n]?.wallMs?.median) : why(z.fetch.metalNative)) : null),
@@ -222,7 +234,8 @@ for (const [n, title] of [["1", "## 4. Fetch 1 value"], ["32", "## 5. Fetch 32 v
   }));
   L.push("");
 }
-L.push("The Metal and CUDA cells answer the 32 requests in one pass over the matrix, with the packing on the GPU. Upstream's kernel does the first pass one request at a time and leaves the packing to that NVIDIA host's CPU, so its call of 32 costs about 32 calls of 1. Every WebGPU, Metal and CUDA answer equals the CPU's, byte for byte.", "");
+if (rayons.length) L.push("The CPU column answers one request after another, each reading the whole matrix from memory. The Rayon column answers the 32 requests in one pass: a tile of the matrix stays in the CPU's cache while it is multiplied by each request, so the matrix is read from memory once per call.", "");
+L.push(`The Metal and CUDA cells answer the 32 requests in one pass over the matrix, with the packing on the GPU. Upstream's kernel does the first pass one request at a time and leaves the packing to that NVIDIA host's CPU, so its call of 32 costs about 32 calls of 1. Every ${rayons.length ? "Rayon, " : ""}WebGPU, Metal and CUDA answer equals the CPU's, byte for byte.`, "");
 L.push("CPU AVX does not improve a fetch at these sizes, because the PIR matrices are much larger than the CPU's cache: 96 MiB of cells at 1M and 952 MiB at 10M, against 32 MiB of cache on the Ryzen 7 7700X of the RTX 40 host, the one machine here with AVX-512 VNNI. Measured there on 2026-11-30 for one request: with 4 or more threads the first pass over cells laid out for AVX-512 VNNI takes as long as over plain columns (3.8 against 3.2 ms at 1M, 39.2 against 39.2 ms at 10M), because either way the time goes to reading the matrix from memory, at 26 to 31 GB/s. The figures are in [docs/other-results.md](docs/other-results.md#the-cpu-first-pass-scanning-columns-against-re-tiled-cells).", "");
 
 L.push("## 6. Answers per second", "");
@@ -234,6 +247,7 @@ for (const [n, title] of [["1", "**Calls of 1 per second**"], ["32", "**Calls of
   L.push(title, "");
   L.push(...table(n === "1" ? "Calls of 1 per second" : "Calls of 32 per second", {
     cpu: (z) => rate(z?.fetch?.cpu?.throughput, n) ?? "not run",
+    rayon: (z) => (z?.fetch?.rayon?.ok ? rate(z.fetch.rayon.throughput, n) ?? "not run" : why(z?.fetch?.rayon)),
     webgpu: (z) => (z?.fetch?.webgpu?.ok ? rate(z.fetch.webgpu.throughput, n) ?? "not run" : why(z?.fetch?.webgpu)),
     cuda: (z) => (z?.fetch?.cudaNative?.ok ? rate(z.fetch.cudaNative.throughput, n) ?? "not run" : why(z?.fetch?.cudaNative)),
     metalSize: (z) => (z?.fetch?.metalNative ? (z.fetch.metalNative.ok ? rate(z.fetch.metalNative.throughput, n) ?? "not run" : why(z.fetch.metalNative)) : null),
@@ -317,7 +331,18 @@ for (const m of machines) {
         bits.push(`${what} 6× update${at}: ${time(nr.compileMs?.p50)} to build the six blocks and ${time(nr.uploadMs?.p50)} to install them; fetch 32 while it runs ${time(nr.answerLatencyMs?.duringBlockWork?.p50)}, against ${time(nb?.answerLatencyMs?.p50)} otherwise; no block of ${nr.blocks} over 1 s: ${nr.overGoal === 0 ? "yes" : `no, ${nr.overGoal}`}; the six matrices, the calls' buffers and the build hold ${gib(update.gpuPeakMiB)} on the device`);
       }
     }
-    const reached = ([["the CPU", z.fetch?.cpu?.throughput], ["WebGPU", z.fetch?.webgpu?.ok ? z.fetch.webgpu.throughput : null], ["Metal", z.fetch?.metalNative?.ok ? z.fetch.metalNative.throughput : null], ["CUDA", z.fetch?.cudaNative?.ok ? z.fetch.cudaNative.throughput : null]] as [string, Any][])
+    // The Rayon path: the fetch's parts and memory, and the update while answering.
+    const r32 = z.fetch?.rayon?.ok ? z.fetch.rayon.calls?.["32"] : null;
+    if (r32) {
+      bits.push(`Rayon fetch 32 (${z.fetch.rayon.rayonThreads} threads, ${z.fetch.rayon.simd}): first pass ${time(r32.scanMs)}, packing ${time(r32.packMs)}, and ${time(r32.parseMs)} to read the requests and ${time(r32.serializeMs)} to write the answers, the SHA-256 of the requests running beside the passes`);
+      bits.push(`Rayon: the matrix holds ${gib(z.fetch.rayon.residentBytes / MIB)} in memory and a call's buffers ${gib(z.fetch.rayon.callBytes / MIB)}; one changed column block is copied in in ${time(z.fetch.rayon.writeBlockMs)}, or installed without a copy`);
+    }
+    const rr = runOf(z.update6?.rayon, "rayon");
+    if (rr) {
+      const rb = z.update6.rayon.runs?.find((x: Any) => x.mode === "none");
+      bits.push(`Rayon 6× update: ${time(rr.compileMs?.p50)} to build the six blocks on ${z.update6.rayon.poolThreads} low-priority threads and ${time(rr.uploadMs?.p50)} to install them; fetch 32 while it runs ${time(rr.answerLatencyMs?.duringBlockWork?.p50)}, against ${time(rb?.answerLatencyMs?.p50)} otherwise (round robin over the six matrices); no block of ${rr.blocks} over 1 s: ${rr.overGoal === 0 ? "yes" : `no, ${rr.overGoal}`}; the six matrices hold ${gib(z.update6.rayon.residentBytes / MIB)} in memory`);
+    }
+    const reached = ([["the CPU", z.fetch?.cpu?.throughput], ["Rayon", z.fetch?.rayon?.ok ? z.fetch.rayon.throughput : null], ["WebGPU", z.fetch?.webgpu?.ok ? z.fetch.webgpu.throughput : null], ["Metal", z.fetch?.metalNative?.ok ? z.fetch.metalNative.throughput : null], ["CUDA", z.fetch?.cudaNative?.ok ? z.fetch.cudaNative.throughput : null]] as [string, Any][])
       .filter(([, t]) => t?.["1"] && t?.["32"])
       .map(([name, t]) => `${name} ${t["1"].callers} and ${t["32"].callers}`);
     if (reached.length) bits.push(`callers at the highest rate of answers per second, for calls of 1 and of 32: ${reached.join(", ")}`);

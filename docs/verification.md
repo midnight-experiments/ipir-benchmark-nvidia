@@ -60,6 +60,51 @@ Not checked: the CUDA 12 bindings. `cuda_fetch_native`, `cuda_budget` and `cuda_
 `--features cuda-12`, but neither host has CUDA 12's NVRTC to run them (with CUDA 13's they stop at
 `undefined symbol: nvrtcGetNVVM`, as upstream's kernel does).
 
+## The Rayon fetch (2026-12-03)
+
+`rayon_fetch` (`ipir/bench/src/rayon_fetch.rs`: this repository's fetch on the CPU alone, on a Rayon pool) checks
+itself before any timing, and ends with exit code 1 on a difference. On the M4 Max (NEON), at 2048 × 4096,
+4,096 × 12,288 (1M) and 14,336 × 34,816 (10M):
+
+- The answers to a call of 32, of 1 and of 5 equal `NativeServer::respond`'s, byte for byte.
+- The first pass alone and the packing product alone, unrounded, equal upstream's `PreparedU16Query::dot` and
+  `NativePreprocessed::prepare_pack`, for all 32 requests. The requests' words for this comparison are read by a
+  second, bit-by-bit reader, apart from the fetch's own.
+- After `write_block` of a changed column block (new cells, and the matrix the CPU compiled for them), the answers
+  equal those of a table built whole by upstream with those cells. After the first block is installed back from
+  buffers handed over (`install_block`), they equal the first answers again.
+- Every tiling the sweep tries (`--sweep`: 30 of the first pass and 30 of the packing at 1M, 36 and 30 at 10M) gives
+  upstream's answers.
+
+The x86-64 build was run on the same Mac under Rosetta, at 2048 × 4096 and 1M: the same checks pass with the kernel
+compiled for SSE2 and for AVX2 (`IPIR_RAYON_SIMD=force-avx2`, because Rosetta runs AVX2 without reporting it). Its
+times there say nothing about an x86-64 CPU.
+
+On the two NVIDIA hosts' CPUs (2026-12-03), at 1M and 10M, the same checks pass, and every tiling of the sweep gives
+upstream's answers:
+
+- Ryzen 7 7700X (RTX 40 host): the kernel compiled for AVX-512, its first run on a CPU that has it.
+- Ryzen 7 2700X (RTX 20 host): the kernel compiled for AVX2, and at 1M also the one compiled for SSE2
+  (`IPIR_RAYON_SIMD=baseline`), which takes twice as long for a call of 32 (247 against 124 ms).
+
+The tiling's defaults (`band=16,seg=2048,pband=16,pseg=0`) are the M4's best. On the two Ryzen CPUs the tiling changes
+less than the other load on those hosts does: the recorded runs, with the defaults, were faster than the sweep's best
+tiling in three of the four cases and 6 % slower in the fourth (the 2700X at 1M). The recorded runs use the defaults
+on all three machines. On another CPU, `rayon_fetch <rows> <cols> --sweep` reports its `best`, a value
+for `IPIR_RAYON_FETCH`.
+
+A call of 1 on the Ryzen CPUs is bound by memory speed in both paths: it reads the matrix once, at 22 to 30 GB/s.
+Timed back to back under the same load on the 7700X, the Rayon fetch 1 took 12.3 and 12.8 ms at 1M against the CPU
+path's 11.7 and 12.6 ms, and 73.0 and 65.9 ms at 10M against 61.9 and 62.4 ms. Its packing pass is the slower part
+(8.2 against 7.1 ms at 1M): the CPU path stores the packing matrix in 27 bits a word on that CPU (`packed27`), this
+path in 32. A kernel that reads the 27-bit storage is not written.
+
+Not checked: any x86-64 CPU from Intel, and a machine with more than one memory node.
+
+`rayon_budget` (a chain block built and installed while six tables answer) does not compare answers: its tables are
+synthetic. A call reads one snapshot of the table's blocks, so a block installed during a call is seen by that call
+whole or not at all.
+
 ## The native Metal fetch (2026-11-27)
 
 `metal_fetch` (`metal/src/fetch.rs`, `metal/shaders/fetch.metal`) is the CUDA fetch ported to Metal, with the same
