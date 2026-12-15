@@ -24,6 +24,10 @@
  *   built on the device and installed into the six tables while they answer 2 calls a second; `update6.cudaLargest`
  *   when the size does not fit, as for the WebGPU build. `update6.metal` (macOS, when `metal_budget` is built): the
  *   same with native Metal kernels. On macOS the fetch step also measures the native Metal fetch (`metal_fetch`).
+ * - `fetch.rayon` and `update6.rayon` (when `rayon_fetch` and `rayon_budget` are built): a server on the CPU alone.
+ *   The fetch step also measures this benchmark's fetch on a Rayon pool (`rayon_fetch`); the step `update6rayon` is one
+ *   chain block built by the CPU and installed into six tables that the same CPU answers from (`rayon_budget`). The
+ *   step `fetchrayon` measures that fetch alone, without the other paths of the fetch step.
  *
  * - `metal` (macOS, when `metal/target/release/metal_report` is built) and `cudaBuild` (with `--cuda`, when
  *   `cuda_build_report` is built): the computing of column blocks with native Metal or CUDA kernels, for the update
@@ -35,7 +39,7 @@
  * memory ran out), so the run goes on. `--quick`: the 1M size only, few repetitions, to check that it works.
  *
  * `--steps LIST` runs only the steps named (`build`, `redimension`, `update1`, `update6`, `native`, `fetch`,
- * `update6cuda`, `update6metal`, comma-separated); `--merge FILE` starts from an earlier result file of this machine and replaces
+ * `update6cuda`, `update6metal`, `fetchrayon`, `update6rayon`, comma-separated); `--merge FILE` starts from an earlier result file of this machine and replaces
  * only those steps in it (`reruns` records when).
  */
 import { LADDER, SET_OUTPUTS, SETS } from "./gpu-build-sets.ts";
@@ -226,7 +230,7 @@ for (const size of sizes) {
   if (want("update6")) {
     log(`${size}: one chain block (six tables), blocks computed on the GPU`);
     // The native paths' runs of an earlier pass stay.
-    const kept = Object.fromEntries(["cuda", "cudaLargest", "metal"].filter((k) => s.update6?.[k]).map((k) => [k, s.update6[k]]));
+    const kept = Object.fromEntries(["cuda", "cudaLargest", "metal", "rayon"].filter((k) => s.update6?.[k]).map((k) => [k, s.update6[k]]));
     s.update6 = { ...kept, gpu: await budget(size, "gpu") };
     if (s.update6.gpu.ok === false && s.update6.gpu.doesNotFit && !cardInUse) {
       // The largest smaller size at which the six tables and the GPU build fit together.
@@ -270,6 +274,13 @@ for (const size of sizes) {
     await save();
   }
 
+  if (want("update6rayon") && await exists(`${bin}/rayon_budget`)) {
+    log(`${size}: one chain block (six tables), built and installed on the CPU while it answers`);
+    s.update6 ??= {};
+    s.update6.rayon = await nativeBudget(`${bin}/rayon_budget`, size);
+    await save();
+  }
+
   const six = tables.map((t) => t.rows);
   if (want("native")) {
     if (Deno.build.os === "darwin") {
@@ -289,8 +300,17 @@ for (const size of sizes) {
     log(`${size}: fetch 1 and fetch 32 on the read table, and the calls answered per second`);
     const native = withCuda && await exists(`${bin}/cuda_fetch_native`) ? ["--cuda-fetch-native", `${bin}/cuda_fetch_native`] : [];
     if (Deno.build.os === "darwin" && await exists(`${metalBin}/metal_fetch`)) native.push("--metal-fetch", `${metalBin}/metal_fetch`);
+    if (await exists(`${bin}/rayon_fetch`)) native.push("--rayon-fetch", `${bin}/rayon_fetch`);
     const f = await fileStep("cuda-compare.ts", ["--shapes", shape, "--runs", quick ? "3" : "9", "--throughput", quick ? "1" : "3", "--cpu-fetch", `${bin}/cpu_fetch`, "--cuda-fetch", `${bin}/cuda_fetch`, ...native, ...(withCuda ? [] : ["--no-cuda"])]);
     s.fetch = f.shapes?.[0] ?? f;
+    await save();
+  } else if (only?.includes("fetchrayon") && await exists(`${bin}/rayon_fetch`)) {
+    // The Rayon fetch alone, into the fetch step's result of an earlier run. It checks its answers against
+    // upstream's itself.
+    log(`${size}: fetch 1 and fetch 32 on the read table with the Rayon fetch, and the calls answered per second`);
+    const r = await run(`${bin}/rayon_fetch`, [String(rows), String(cols), quick ? "3" : "9", "--throughput", quick ? "1" : "3"]);
+    s.fetch ??= { rows, cols };
+    s.fetch.rayon = lastJson(r.lines) ?? { ok: false, error: "rayon_fetch printed no result" };
     await save();
   }
 }

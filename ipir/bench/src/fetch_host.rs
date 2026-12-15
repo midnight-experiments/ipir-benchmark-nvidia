@@ -13,12 +13,15 @@ use std::time::{Duration, Instant};
 pub const D: usize = 2048;
 /// Key words of a request, and columns of a block's compiled matrix.
 pub const KEY_WORDS: usize = 4096;
-const KEY_BITS: usize = 54;
-const QUERY_BITS: usize = 49;
-const QUERY_SHIFT: u32 = 5;
-const RESPONSE_BITS: usize = 22;
-const KEY_OFFSET: usize = 36;
-const SELECTION_OFFSET: usize = KEY_OFFSET + KEY_WORDS * KEY_BITS / 8;
+/// A request: the key's words at `KEY_BITS` bits from byte `KEY_OFFSET`, then one selection word of `QUERY_BITS` bits
+/// per row from byte `SELECTION_OFFSET`, lifted to the ring by a shift of `QUERY_SHIFT`.
+pub const KEY_BITS: usize = 54;
+pub const QUERY_BITS: usize = 49;
+pub const QUERY_SHIFT: u32 = 5;
+/// Bits of an answer's coefficient.
+pub const RESPONSE_BITS: usize = 22;
+pub const KEY_OFFSET: usize = 36;
+pub const SELECTION_OFFSET: usize = KEY_OFFSET + KEY_WORDS * KEY_BITS / 8;
 const ANSWER_OFFSET: usize = 68;
 /// Largest buffer of partial sums a call makes; past it, segments get longer.
 const PARTIAL_BUDGET: usize = 256 << 20;
