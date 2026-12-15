@@ -21,7 +21,7 @@ Written by `bench/summary.ts` from the result files named at the end; every figu
 
 At server start, when a matrix changes its number of rows, and when a matrix is added. Every column block's hint columns and packing matrix are computed from the cells.
 
-| Values | CPU M4 | Rayon M4 | Rayon RTX 20 | Rayon RTX 40 | Metal M4 | WebGPU M4 | WebGPU RTX 20 | WebGPU RTX 40 | CUDA RTX 20 | CUDA RTX 40 |
+| Values | CPU M4 | Rayon M4 | Rayon Ryzen 7 2700X | Rayon Ryzen 7 7700X | Metal M4 | WebGPU M4 | WebGPU RTX 20 | WebGPU RTX 40 | CUDA RTX 20 | CUDA RTX 40 |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 1M | 622 ms | 622 ms | 2.37 s | 1.46 s | 78.1 ms\* | 305 ms | 307 ms | 154 ms | 116 ms\* | 57.5 ms\* |
 | 10M | 2.44 s | 2.44 s | 7.97 s | 5.21 s | 250 ms\* | 966 ms | 1.34 s | 495 ms | 443 ms\* | 317 ms\* |
@@ -36,14 +36,14 @@ The cost is the same whether one value or many were added, as long as they fall 
 
 **1×: one column block of the matrix computed again**
 
-| Values | CPU M4 | Rayon M4 | Rayon RTX 20 | Rayon RTX 40 | Metal M4 | WebGPU M4 | WebGPU RTX 20 | WebGPU RTX 40 | CUDA RTX 20 | CUDA RTX 40 |
+| Values | CPU M4 | Rayon M4 | Rayon Ryzen 7 2700X | Rayon Ryzen 7 7700X | Metal M4 | WebGPU M4 | WebGPU RTX 20 | WebGPU RTX 40 | CUDA RTX 20 | CUDA RTX 40 |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 1M | 101 ms | 101 ms | 382 ms | 228 ms | 28.4 ms | 61.5 ms | 59.3 ms | 47.9 ms | 41.8 ms | 23.1 ms |
 | 10M | 121 ms | 121 ms | 500 ms | 287 ms | 30.9 ms | 66.9 ms | 71.1 ms | 45.1 ms | 52.4 ms | 34.2 ms |
 
 **6×: one chain block, a column block in each of the six matrices**, while the GPU answers 2 calls a second: the time, and its share of the 6 s between blocks.
 
-| Values | CPU M4 | Rayon M4 | Rayon RTX 20 | Rayon RTX 40 | Metal M4 | WebGPU M4 | WebGPU RTX 20 | WebGPU RTX 40 | CUDA RTX 20 | CUDA RTX 40 |
+| Values | CPU M4 | Rayon M4 | Rayon Ryzen 7 2700X | Rayon Ryzen 7 7700X | Metal M4 | WebGPU M4 | WebGPU RTX 20 | WebGPU RTX 40 | CUDA RTX 20 | CUDA RTX 40 |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 1M | 544 ms (9.1 %) | 567 ms (9.4 %) | 2.19 s (36.5 %) | 1.47 s (24.5 %) | 95.6 ms (1.6 %) | 266 ms (4.4 %) | 252 ms (4.2 %) | 353 ms (5.9 %) | 113 ms (1.9 %) | 40.6 ms (0.7 %) |
 | 10M | 627 ms (10.4 %) | 953 ms (15.9 %) | 3.90 s (65.0 %) | 1.89 s (31.5 %) | 156 ms (2.6 %) | 264 ms (4.4 %) | does not fit; 268 ms (4.5 %) at 8M | 384 ms (6.4 %) | does not fit; 142 ms (2.4 %) at 5M | 58.9 ms (1.0 %) |
@@ -56,7 +56,7 @@ The CPU column computes the six blocks on a low-priority pool of half the cores 
 
 One request: the wall time from the request's bytes to the answer's bytes.
 
-| Values | CPU M4 | Rayon M4 | Rayon RTX 20 | Rayon RTX 40 | Metal M4 | WebGPU M4 | WebGPU RTX 20 | WebGPU RTX 40 | CUDA RTX 20 | CUDA RTX 40 | CUDA, upstream's kernel RTX 20 | CUDA, upstream's kernel RTX 40 |
+| Values | CPU M4 | Rayon M4 | Rayon Ryzen 7 2700X | Rayon Ryzen 7 7700X | Metal M4 | WebGPU M4 | WebGPU RTX 20 | WebGPU RTX 40 | CUDA RTX 20 | CUDA RTX 40 | CUDA, upstream's kernel RTX 20 | CUDA, upstream's kernel RTX 40 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 1M | 2.4 ms | 1.4 ms | 10.3 ms | 10.1 ms | 0.8 ms | 15.3 ms | 13.2 ms | 12.2 ms | 1.1 ms | 0.4 ms | 8.0 ms | 6.5 ms |
 | 10M | 11.4 ms | 6.9 ms | 51.2 ms | 57.6 ms | 3.4 ms | 18.3 ms | 18.5 ms | 14.5 ms | 5.4 ms | 1.8 ms | 25.5 ms | 20.8 ms |
@@ -65,7 +65,7 @@ One request: the wall time from the request's bytes to the answer's bytes.
 
 The call every wallet sends: 32 requests, padded so that the server cannot tell how many it needed.
 
-| Values | CPU M4 | Rayon M4 | Rayon RTX 20 | Rayon RTX 40 | Metal M4 | WebGPU M4 | WebGPU RTX 20 | WebGPU RTX 40 | CUDA RTX 20 | CUDA RTX 40 | CUDA, upstream's kernel RTX 20 | CUDA, upstream's kernel RTX 40 |
+| Values | CPU M4 | Rayon M4 | Rayon Ryzen 7 2700X | Rayon Ryzen 7 7700X | Metal M4 | WebGPU M4 | WebGPU RTX 20 | WebGPU RTX 40 | CUDA RTX 20 | CUDA RTX 40 | CUDA, upstream's kernel RTX 20 | CUDA, upstream's kernel RTX 40 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 1M | 77.0 ms | 20.5 ms | 131 ms | 38.3 ms | 7.3 ms | 25.2 ms | 25.8 ms | 15.6 ms | 7.9 ms | 1.6 ms | 258 ms | 208 ms |
 | 10M | 382 ms | 140 ms | 806 ms | 233 ms | 37.8 ms | 72.5 ms | 81.9 ms | 25.9 ms | 30.3 ms | 6.8 ms | 840 ms | 666 ms |
@@ -82,14 +82,14 @@ The calls a matrix answers per second when calls arrive without a pause: each ca
 
 **Calls of 1 per second**
 
-| Values | CPU M4 | Rayon M4 | Rayon RTX 20 | Rayon RTX 40 | Metal M4 | WebGPU M4 | WebGPU RTX 20 | WebGPU RTX 40 | CUDA RTX 20 | CUDA RTX 40 | CUDA, upstream's kernel RTX 20 | CUDA, upstream's kernel RTX 40 |
+| Values | CPU M4 | Rayon M4 | Rayon Ryzen 7 2700X | Rayon Ryzen 7 7700X | Metal M4 | WebGPU M4 | WebGPU RTX 20 | WebGPU RTX 40 | CUDA RTX 20 | CUDA RTX 40 | CUDA, upstream's kernel RTX 20 | CUDA, upstream's kernel RTX 40 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 1M | 428 | 790 | 102 | 101 | 1292 | 546 | 416 | 846 | 953 | 2671 | 124 | 153 |
 | 10M | 90.9 | 124 | 20.1 | 19.1 | 286 | 228 | 158 | 407 | 190 | 561 | 37.7 | 47.6 |
 
 **Calls of 32 per second**
 
-| Values | CPU M4 | Rayon M4 | Rayon RTX 20 | Rayon RTX 40 | Metal M4 | WebGPU M4 | WebGPU RTX 20 | WebGPU RTX 40 | CUDA RTX 20 | CUDA RTX 40 | CUDA, upstream's kernel RTX 20 | CUDA, upstream's kernel RTX 40 |
+| Values | CPU M4 | Rayon M4 | Rayon Ryzen 7 2700X | Rayon Ryzen 7 7700X | Metal M4 | WebGPU M4 | WebGPU RTX 20 | WebGPU RTX 40 | CUDA RTX 20 | CUDA RTX 40 | CUDA, upstream's kernel RTX 20 | CUDA, upstream's kernel RTX 40 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 1M | 12.6 (403 values) | 43.4 (1,389 values) | 8.0 (255 values) | 26.7 (854 values) | 145 (4,628 values) | 71.5 (2,288 values) | 63.5 (2,034 values) | 235 (7,533 values) | 147 (4,699 values) | 695 (22,227 values) | 3.9 (123 values) | 4.8 (153 values) |
 | 10M | 2.6 (83 values) | 6.2 (198 values) | 1.3 (40 values) | 4.3 (137 values) | 26.6 (852 values) | 16.8 (537 values) | 13.3 (425 values) | 67.9 (2,172 values) | 27.0 (864 values) | 160 (5,111 values) | 1.2 (38 values) | 1.5 (48 values) |
