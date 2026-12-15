@@ -35,7 +35,7 @@
 //!
 //! A module of the programs that use it (`#[path]`).
 use rayon::prelude::*;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
 #[path = "fetch_host.rs"]
@@ -394,6 +394,14 @@ impl Block {
     }
 }
 
+impl Matrix {
+    /// Entries `first..first + count` as signed words, copied out (for comparing two matrices).
+    pub fn words(&self, first: usize, count: usize) -> Vec<i32> {
+        let mut scratch = Vec::new();
+        self.entries(first, count, &mut scratch).to_vec()
+    }
+}
+
 /// A block's cells `first..first + count`, where they are.
 fn cells_of<'a>(block: &'a Block, first: usize, count: usize, _: &'a mut Vec<u16>) -> &'a [u16] {
     &block.cells[first..first + count]
@@ -411,12 +419,47 @@ pub struct PassTiming {
     pub pack: f64,
 }
 
+/// The exact hints of one published column block: per column, the 2,048 unrounded words (modulo q) the block's
+/// packing is compiled from. They belong to `base`, the block as it was published, and to nothing else: an update
+/// brings them to its new cells only when the block it replaces is still `base` (`take_hints`, `publish`).
+pub struct Hints {
+    pub k: usize,
+    pub base: Arc<Block>,
+    pub columns: Vec<Vec<u64>>,
+}
+
+/// Why `take_hints` handed over hints, or none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HintLookup {
+    /// The table keeps the hints of the block as published.
+    Hit,
+    /// The table keeps no hints.
+    Cold,
+    /// The table keeps another block's hints (it keeps one block's at a time).
+    OtherBlock,
+    /// The hints kept belonged to an earlier state of the block: dropped.
+    Stale,
+}
+
+impl HintLookup {
+    pub fn label(&self) -> &'static str {
+        match self {
+            HintLookup::Hit => "hit",
+            HintLookup::Cold => "cold",
+            HintLookup::OtherBlock => "otherBlock",
+            HintLookup::Stale => "stale",
+        }
+    }
+}
+
 /// One table that answers on the CPU.
 pub struct RayonFetch {
     pub shape: FetchShape,
     pub tuning: CpuTuning,
     pub simd: Simd,
     blocks: RwLock<Vec<Arc<Block>>>,
+    /// The hints of at most one block. Locked after `blocks`, never before.
+    hints: Mutex<Option<Hints>>,
 }
 
 impl RayonFetch {
@@ -441,6 +484,7 @@ impl RayonFetch {
             tuning,
             simd: Simd::detect(),
             blocks: RwLock::new(vec![zero; cols / D]),
+            hints: Mutex::new(None),
         }
     }
 
@@ -475,8 +519,83 @@ impl RayonFetch {
         if k >= self.shape.cols / D || block.cells.len() != self.shape.rows * D || block.matrix.len() != D * KEY_WORDS {
             return Err(format!("block {k}: not a column block of this table"));
         }
-        self.blocks.write().unwrap()[k] = block;
+        let mut blocks = self.blocks.write().unwrap();
+        blocks[k] = block;
+        // Hints kept for this position belonged to the block just replaced.
+        let mut hints = self.hints.lock().unwrap();
+        if hints.as_ref().is_some_and(|h| h.k == k) {
+            *hints = None;
+        }
         Ok(())
+    }
+
+    /// Column block `k` as published now.
+    pub fn block(&self, k: usize) -> Result<Arc<Block>, String> {
+        self.blocks.read().unwrap().get(k).cloned().ok_or_else(|| format!("block {k}: not a column block of this table"))
+    }
+
+    /// Column block `k` as published now and, when the table keeps the hints of exactly that block, those hints,
+    /// taken out: the caller owns them, so an update that fails or loses to another writer leaves no hints behind
+    /// (the next update compiles the block whole), never hints of the wrong cells.
+    pub fn take_hints(&self, k: usize) -> Result<(Arc<Block>, Option<Vec<Vec<u64>>>, HintLookup), String> {
+        let blocks = self.blocks.read().unwrap();
+        let base = blocks.get(k).cloned().ok_or_else(|| format!("block {k}: not a column block of this table"))?;
+        let mut hints = self.hints.lock().unwrap();
+        let found = match hints.as_ref() {
+            None => HintLookup::Cold,
+            Some(h) if h.k != k => HintLookup::OtherBlock,
+            Some(h) if Arc::ptr_eq(&h.base, &base) => HintLookup::Hit,
+            Some(_) => HintLookup::Stale,
+        };
+        let taken = match found {
+            HintLookup::Hit => hints.take().map(|h| h.columns),
+            HintLookup::Stale => {
+                *hints = None;
+                None
+            }
+            _ => None,
+        };
+        Ok((base, taken, found))
+    }
+
+    /// Column block `k` replaced by `block` if it is still `base`, the block the writer started from: `false`, and
+    /// nothing changes, when another writer published first. `hints`, the exact hints of `block`'s cells, become
+    /// the table's kept hints in the same step (they replace another block's); without them, hints kept for this
+    /// position are dropped.
+    pub fn publish(&self, k: usize, base: &Arc<Block>, block: Arc<Block>, hints: Option<Vec<Vec<u64>>>) -> Result<bool, String> {
+        if k >= self.shape.cols / D || block.cells.len() != self.shape.rows * D || block.matrix.len() != D * KEY_WORDS {
+            return Err(format!("block {k}: not a column block of this table"));
+        }
+        if hints.as_ref().is_some_and(|h| h.len() != D || h.iter().any(|c| c.len() != D)) {
+            return Err(format!("block {k}: hints are 2,048 columns of 2,048 words"));
+        }
+        let mut blocks = self.blocks.write().unwrap();
+        if !Arc::ptr_eq(&blocks[k], base) {
+            return Ok(false);
+        }
+        blocks[k] = block.clone();
+        let mut kept = self.hints.lock().unwrap();
+        match hints {
+            Some(columns) => *kept = Some(Hints { k, base: block, columns }),
+            None if kept.as_ref().is_some_and(|h| h.k == k) => *kept = None,
+            None => {}
+        }
+        Ok(true)
+    }
+
+    /// The position whose hints the table keeps, and their bytes.
+    pub fn hints_kept(&self) -> Option<(usize, usize)> {
+        self.hints.lock().unwrap().as_ref().map(|h| (h.k, h.columns.iter().map(|c| c.len() * 8).sum()))
+    }
+
+    /// A copy of the hints kept for block `k`, for comparing them with a whole computation.
+    pub fn hints_of(&self, k: usize) -> Option<Vec<Vec<u64>>> {
+        self.hints.lock().unwrap().as_ref().filter(|h| h.k == k).map(|h| h.columns.clone())
+    }
+
+    /// Drops the hints the table keeps: the next update of any block compiles it whole.
+    pub fn drop_hints(&self) {
+        *self.hints.lock().unwrap() = None;
     }
 
     fn check(&self, requests: &[u8], count: usize) -> Result<usize, String> {

@@ -5,6 +5,7 @@
 # ipir/target/stock/release/. `pack_digest` and `cpu_fetch` read the matrix accessor that patch 0002 adds, and
 # `gpu_build_prep` reads patch 0003's, so the stock build leaves them out. Patch 0004 stays: it only adds a method, a
 # function and two build features that the measured programs do not use, and `bench/Cargo.toml` names its features.
+# Patch 0005 stays too: it only adds an accessor that the programs built here do not use.
 #
 #   ipir/build-stock.sh [cargo build options, e.g. -j 4]
 set -euo pipefail
