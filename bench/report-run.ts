@@ -28,6 +28,11 @@
  *   The fetch step also measures this benchmark's fetch on a Rayon pool (`rayon_fetch`); the step `update6rayon` is one
  *   chain block built by the CPU and installed into six tables that the same CPU answers from (`rayon_budget`). The
  *   step `fetchrayon` measures that fetch alone, without the other paths of the fetch step.
+ * - `rayonUpdate` (step `updaterayon`, when `rayon_update` is built): one column block of the read table changed by a
+ *   few cells and the whole table built, on the CPU alone, today's way and with the block's hints kept and the
+ *   compiled matrix handed over, each alone and both; the program compares every result with today's.
+ *   `update6.rayonEdit` (step `update6rayonedit`): `rayon_budget` with a chain block that changes one record in each
+ *   of the six tables, with today's update (`full`) and with both changes (`fast`), while the CPU answers.
  *
  * - `metal` (macOS, when `metal/target/release/metal_report` is built) and `cudaBuild` (with `--cuda`, when
  *   `cuda_build_report` is built): the computing of column blocks with native Metal or CUDA kernels, for the update
@@ -39,7 +44,7 @@
  * memory ran out), so the run goes on. `--quick`: the 1M size only, few repetitions, to check that it works.
  *
  * `--steps LIST` runs only the steps named (`build`, `redimension`, `update1`, `update6`, `native`, `fetch`,
- * `update6cuda`, `update6metal`, `fetchrayon`, `update6rayon`, comma-separated); `--merge FILE` starts from an earlier result file of this machine and replaces
+ * `update6cuda`, `update6metal`, `fetchrayon`, `update6rayon`, `updaterayon`, `update6rayonedit`, comma-separated); `--merge FILE` starts from an earlier result file of this machine and replaces
  * only those steps in it (`reruns` records when).
  */
 import { LADDER, SET_OUTPUTS, SETS } from "./gpu-build-sets.ts";
@@ -105,8 +110,8 @@ function budget(set: string, mode: "gpu" | "pool"): Promise<Any> {
 
 const metalBin = `${here}../metal/target/release`;
 /** One chain block's work with native kernels only (`cuda_budget`, `metal_budget`), at a set of six tables. */
-async function nativeBudget(program: string, set: string): Promise<Any> {
-  const r = await run(program, [SETS[set]!.map((t) => `${t.rows}x${t.cols}`).join(","), "--set", set, "--blocks", quick ? "4" : "30", "--baseline-s", quick ? "5" : "20"]);
+async function nativeBudget(program: string, set: string, more: string[] = []): Promise<Any> {
+  const r = await run(program, [SETS[set]!.map((t) => `${t.rows}x${t.cols}`).join(","), "--set", set, "--blocks", quick ? "4" : "30", "--baseline-s", quick ? "5" : "20", ...more]);
   const j = lastJson(r.lines) ?? { ok: false, error: `${program} printed no result` };
   if (j.ok === false && j.doesNotFit === undefined) j.doesNotFit = noFit(j.error);
   return j;
@@ -230,7 +235,7 @@ for (const size of sizes) {
   if (want("update6")) {
     log(`${size}: one chain block (six tables), blocks computed on the GPU`);
     // The native paths' runs of an earlier pass stay.
-    const kept = Object.fromEntries(["cuda", "cudaLargest", "metal", "rayon"].filter((k) => s.update6?.[k]).map((k) => [k, s.update6[k]]));
+    const kept = Object.fromEntries(["cuda", "cudaLargest", "metal", "rayon", "rayonEdit"].filter((k) => s.update6?.[k]).map((k) => [k, s.update6[k]]));
     s.update6 = { ...kept, gpu: await budget(size, "gpu") };
     if (s.update6.gpu.ok === false && s.update6.gpu.doesNotFit && !cardInUse) {
       // The largest smaller size at which the six tables and the GPU build fit together.
@@ -279,6 +284,24 @@ for (const size of sizes) {
     s.update6 ??= {};
     s.update6.rayon = await nativeBudget(`${bin}/rayon_budget`, size);
     await save();
+  }
+
+  if (want("updaterayon") && await exists(`${bin}/rayon_update`)) {
+    log(`${size}: a small change to one column block of the read table, and the table's build, on the CPU: today's way, with the hints kept, with the matrix handed over, and both`);
+    const r = await run(`${bin}/rayon_update`, [String(rows), String(cols), "--pairs", quick ? "3" : "12", "--builds", quick ? "1" : "4"]);
+    s.rayonUpdate = lastJson(r.lines) ?? { ok: false, error: "rayon_update printed no result" };
+    await save();
+  }
+
+  if (want("update6rayonedit") && await exists(`${bin}/rayon_budget`)) {
+    // One record changed in each table's last column block per chain block: today's update, then both changes.
+    s.update6 ??= {};
+    s.update6.rayonEdit = { mixed: {} };
+    for (const update of ["full", "fast"]) {
+      log(`${size}: one chain block that changes one record in each of the six tables, on the CPU while it answers (${update === "full" ? "today's update" : "hints kept, matrix handed over"})`);
+      s.update6.rayonEdit.mixed[update] = await nativeBudget(`${bin}/rayon_budget`, size, ["--edit", "mixed", "--update", update]);
+      await save();
+    }
   }
 
   const six = tables.map((t) => t.rows);

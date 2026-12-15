@@ -224,6 +224,60 @@ L.push(...table("Update, 6×: one chain block", {
 L.push("", `The CPU column computes the six blocks on a low-priority pool of half the cores and writes them to the GPU that answers. ${rayons.length ? "The Rayon column computes them on the same pool and installs them into matrices that the CPU itself answers from, with no GPU. " : ""}The WebGPU, Metal and CUDA columns compute them on the GPU that answers and install them into its matrices.`, "");
 if (SIZES.some((s) => metalOf(s) || machines.some((m) => size(m, s)?.cudaBuild))) L.push(STAR, "");
 
+// A chain block that changes a few cells, on the CPU alone: the block's hints kept and its matrix handed over.
+const edited = rayons.filter((m) => SIZES.some((s) => size(m, s)?.rayonUpdate?.ok || size(m, s)?.update6?.rayonEdit));
+if (edited.length) {
+  const p50 = (x: Any): number | null => x?.totalMs?.p50 ?? null;
+  const by = (a: number | null, b: number | null) => (a && b ? `${(a / b).toFixed(2)}×` : "not run");
+  const cell = (x: number | null) => time(x) ?? "not run";
+  const each = (f: (m: { name: string; cpuTitle: string; r: Any }, s: string, z: Any) => string[] | null): string[] =>
+    edited.flatMap((m) => SIZES.map((s) => f(m, s, size(m, s))).filter((x): x is string[] => x !== null).map((row) => `| ${row.join(" | ")} |`));
+  const head = (h: string[]) => [`| ${h.join(" | ")} |`, `|${h.map(() => "---").join("|")}|`];
+  L.push(
+    "**A few cells changed, on the CPU alone.** The rows above compute a column block from all its cells. A chain block changes a few of them. The Rayon server can keep the exact hints of one column block per table (32 MiB): when that block changes, it compares the new cells with the published ones and changes only the hints of the columns that differ, then compiles the packing whole from the hints, as before. It can also put the compiled matrix into the table as the compiler leaves it, with no conversion. Every result was compared with today's: the cells, every word of the matrix, the hints, and the answers.",
+    "",
+    "One column block of the read matrix with one value (49 cells of a row) changed, nothing else running. From the new cells in memory to the block published:",
+    "",
+    ...head(["CPU", "Values", "Today", "Hints kept", "Matrix handed over", "Both", "Both, faster by"]),
+    ...each((m, s, z) => {
+      const u = z?.rayonUpdate?.ok ? z.rayonUpdate.update?.cells49 : null;
+      return u ? [m.cpuTitle, sizeName(s), cell(p50(u.fullConvert)), cell(p50(u.hintsConvert)), cell(p50(u.fullTransfer)), cell(p50(u.hintsTransfer)), by(p50(u.fullConvert), p50(u.hintsTransfer))] : null;
+    }),
+    "",
+    "Other changes to the same block, today → both. A row: one row across the block's 2,048 columns. Every cell: each column has more changed cells than the crossover, so its hint is computed whole, as today. No hints kept: the first change to a block after another block's.",
+    "",
+    ...head(["CPU", "Values", "A row (2,048 cells)", "Four values (49, 17, 32 and 16 cells)", "Every cell", "No hints kept"]),
+    ...each((m, s, z) => {
+      const u = z?.rayonUpdate?.ok ? z.rayonUpdate.update : null;
+      const pair = (x: Any) => (x ? `${cell(p50(x.fullConvert))} → ${cell(p50(x.hintsTransfer))}` : "not run");
+      return u ? [m.cpuTitle, sizeName(s), pair(u.row), pair(u.mixed), pair(u.dense), pair(u.cold)] : null;
+    }),
+    "",
+    "One chain block that changes one value in each of the six matrices (49, 17, 16, 16, 32 and 16 cells), while the CPU answers 2 calls of 32 a second: the six updates on the low-priority pool of half the cores, the median of 30 chain blocks, and how many took more than 1 s.",
+    "",
+    ...head(["CPU", "Values", "Today", "Both", "Faster by", "Over 1 s, today", "Over 1 s, both", "Fetch 32 meanwhile, today → both"]),
+    ...each((m, s, z) => {
+      const e = z?.update6?.rayonEdit?.mixed;
+      const [a, b] = [runOf(e?.full, "rayon"), runOf(e?.fast, "rayon")];
+      if (!a && !b) return null;
+      const over = (r: Any) => (r ? `${r.overGoal} of ${r.blocks}` : "not run");
+      const during = (r: Any) => cell(r?.answerLatencyMs?.duringBlockWork?.p50 ?? null);
+      return [m.cpuTitle, sizeName(s), cell(a?.blockWorkMs?.p50 ?? null), cell(b?.blockWorkMs?.p50 ?? null), by(a?.blockWorkMs?.p50 ?? null, b?.blockWorkMs?.p50 ?? null), over(a), over(b), `${during(a)} → ${during(b)}`];
+    }),
+    "",
+    "The whole read matrix built from its cells to a table that answers, with each block's matrix converted (today) or handed over. The compiler is the same, so only the conversion is saved:",
+    "",
+    ...head(["CPU", "Values", "Today", "Matrix handed over", "Faster by"]),
+    ...each((m, s, z) => {
+      const b = z?.rayonUpdate?.ok ? z.rayonUpdate.build : null;
+      return b ? [m.cpuTitle, sizeName(s), cell(b.todayMs?.p50 ?? null), cell(b.handedOverMs?.p50 ?? null), by(b.todayMs?.p50 ?? null, b.handedOverMs?.p50 ?? null)] : null;
+    }),
+    "",
+    "The packing compiled from the hints is the larger part of an update and is not changed, which bounds the gain. The edits are synthetic. A fetch is not changed by any of this.",
+    "",
+  );
+}
+
 for (const [n, title] of [["1", "## 4. Fetch 1 value"], ["32", "## 5. Fetch 32 values (one wallet call)"]] as const) {
   L.push(title, "");
   L.push(n === "1" ? "One request: the wall time from the request's bytes to the answer's bytes." : "The call every wallet sends: 32 requests, padded so that the server cannot tell how many it needed.", "");

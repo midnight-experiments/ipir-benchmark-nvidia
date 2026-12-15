@@ -37,7 +37,7 @@ cd ipir-benchmark-nvidia
   the command and stops. It never installs a GPU driver.
 - `--cuda` adds the CUDA columns. It needs the CUDA driver library and NVRTC ([docs/hosts.md](docs/hosts.md)).
 - `--steps LIST --merge FILE` measures only some steps again (`build`, `redimension`, `update1`, `update6`, `native`,
-  `fetch`, `update6cuda`, `update6metal`, `fetchrayon`, `update6rayon`) and puts them into a copy of an earlier
+  `fetch`, `update6cuda`, `update6metal`, `fetchrayon`, `update6rayon`, `updaterayon`, `update6rayonedit`) and puts them into a copy of an earlier
   result file of the same machine.
 - The run also measures a server on the CPU alone (the Rayon columns): the fetch step runs `rayon_fetch`, and
   `update6rayon` runs `rayon_budget`. `--steps fetchrayon,update6rayon --merge FILE` measures only those two, with no
@@ -218,6 +218,12 @@ Medians of `./bench.sh --report`: M4 (Apple M4 Max) on 2026-11-26, RTX 20 (RTX 2
   time, so it holds no second copy. Every card's own fetch is faster than its host's CPU: CUDA by 17 to 35 times for a fetch 32. The 6×
   update on these CPUs takes 1.5 to 3.9 s: the block build alone is 1.3 to 2.0 s there, over the 1 s goal in every
   chain block with or without a GPU to answer, and at 10M on the 2700X over the 3 s budget in every one.
+- **A few cells changed, on the CPU alone**: a chain block changes a few cells of a column block, and the Rayon
+  server can keep that block's exact hints (32 MiB a table) and take the compiled matrix as the compiler leaves it.
+  On the Ryzen 7 7700X one block with 49 cells changed is published in 227 ms at 1M and 275 ms at 10M, against 332
+  and 451 ms (1.46 and 1.64 times faster). Six tables changed by one chain block while the CPU answers take 1.20 s
+  at 1M and 1.67 s at 10M, against 1.67 and 2.02 s: still over the 1 s goal, because the packing, 220 to 240 ms a
+  block, is compiled whole as before. Measured on that CPU only.
 - **Fetch 32**: the native kernels are the fastest path on every machine. CUDA is 2.7 to 10 times faster than WebGPU
   on the same card, and Metal 1.9 to 3.5 times faster than WebGPU on the M4. The M4 with Metal is level with the
   RTX 20 with CUDA at 1M (7.3 against 7.9 ms) and a quarter slower at 10M (37.8 against 30.3 ms). Upstream's CUDA
@@ -262,13 +268,14 @@ needs, what fits on each GPU, and each run's conditions.
 | `gpu/ipir.ts`, `ipir-wgsl.ts`, `ipir-wire.ts`, `device.ts` | `GpuIpirTable`, the WebGPU answer, and its WGSL kernels. In `ipir.ts`, `create` also takes cells and matrices already on the GPU, and `createEmpty` and `writeBlock` are added, for a table built on the GPU; the others are unchanged | UmbraDB, `examples/private-shielded-sync/gpu/` at `c620f0e7` |
 | `gpu/block-build.ts` | The build of a column block in WebGPU, and `pack_digest`'s digest of its output | new: a WGSL port of the Metal block build |
 | `metal/` | Native Metal kernels (its own Rust crate, macOS only): the build of a column block with `metal_report`, the report's figures; and the fetch (`src/fetch.rs`, `shaders/fetch.metal`) with `metal_fetch` (its checks, times and layout sweep) and `metal_budget` (a chain block built and installed while the tables answer) | the Metal block build of spec 00065's question 21; `metal_report` and the fetch are new, the fetch a port of the CUDA one |
-| `ipir/vendor/` | Five IPIR+SP crates (`inspiring`, `reinspiring`, `ipir-native-client`, `ipir-sp`, `simplepir-kernel`), with the four patches applied | UmbraDB at `4f362386`, copied from `valargroup/ipir-sp` at `791b528` |
-| `ipir/patches/` | The patches to `ipir/vendor/`: 0001 (a table gains column blocks and keeps the ones it has), 0002 (a faster CPU block compile with the same output words), 0003 (read-only accessors for a GPU build), 0004 (a hook for timing upstream's CUDA kernel, and the CUDA release as a build choice) | 0001: UmbraDB research, spec 00065; the others new |
+| `ipir/vendor/` | Five IPIR+SP crates (`inspiring`, `reinspiring`, `ipir-native-client`, `ipir-sp`, `simplepir-kernel`), with the five patches applied | UmbraDB at `4f362386`, copied from `valargroup/ipir-sp` at `791b528` |
+| `ipir/patches/` | The patches to `ipir/vendor/`: 0001 (a table gains column blocks and keeps the ones it has), 0002 (a faster CPU block compile with the same output words), 0003 (read-only accessors for a GPU build), 0004 (a hook for timing upstream's CUDA kernel, and the CUDA release as a build choice), 0005 (a compiled matrix handed over as it is) | 0001: UmbraDB research, spec 00065; the others new |
 | `ipir/bench/src/bin/` | The CPU programs: `compile_block`, `block_worker`, `pack_digest`, `cpu_fetch`, `cpu_scan`, `cpu_server`, `gpu_build_prep`; and with CUDA `cuda_fetch` (upstream's kernel), `cuda_fetch_native` (this repository's fetch: its checks, its times, its layout sweep), `cuda_budget` (a chain block built and installed while the tables answer), `cuda_build_digest`, `cuda_build_report` | new, adapted from spec 00065's compile checks |
 | `ipir/bench/src/cuda_fetch_native.rs`, `cuda_fetch_native.cu` | A fetch in CUDA: the first pass for all the requests of a call, the packing and the rounding on the GPU, a table that stays on the device, and one column block replaced in place | new: a CUDA port of the fetch in `gpu/ipir.ts` |
 | `ipir/bench/src/fetch_host.rs` | The host's part of a fetch on a GPU, for CUDA and Metal alike: the call's layout, the requests' packed words, the SHA-256, the answers' bytes | new |
 | `ipir/bench/src/rayon_fetch.rs` | A fetch on the CPU alone, on a Rayon pool: the first pass and the packing for all the requests of a call in one pass over the matrix, cut into tiles that stay in the CPU's cache; a column block replaced by swapping a pointer. A block's compiled matrix is kept as upstream keeps it on the same CPU, bit-packed at 27 bits on x86-64 with AVX-512 VBMI and unpacked a tile at a time, so no second copy is held. Its programs are `rayon_fetch` (its checks, its times, its tiling sweep) and `rayon_budget` (a chain block built and installed while the tables answer) | new: the CUDA fetch's design and arithmetic on CPU threads |
 | `ipir/bench/src/packing.rs` | Each column block's compiled packing matrix, computed apart from the server through the crates' public calls | new |
+| `ipir/bench/src/column_update.rs`, `bin/rayon_update.rs` | A changed column block compiled and put in place on the CPU alone, today's way and with two changes that can each be turned off: the block's exact hints kept, so that only the columns whose cells changed are brought up to date (one block's hints a table, 32 MiB), and the compiled matrix handed to the table as upstream made it, with no conversion (patch 0005). `rayon_update` checks the result against today's way, word for word, and times both; `rayon_budget --edit … --update full\|fast` does the same for six tables while the server answers | new |
 | `ipir/bench/src/cuda_build.rs`, `cuda_build.cu` | The build of a column block in CUDA: the kernels, compiled at start with NVRTC, and their host side | new: a CUDA port of the kernels in `metal/` |
 | `ipir/bench/src/gpu_prep.rs`, `rns32.rs` | The GPU builds' constant tables for a table shape, and the CPU's stage outputs to check them against | `rns32.rs` from the Metal block build; the rest new |
 | `ipir/build-stock.sh` | Builds `ipir/bench/` without patches 0002 and 0003 | new |

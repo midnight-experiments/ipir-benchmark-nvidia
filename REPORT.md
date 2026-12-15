@@ -52,6 +52,38 @@ The CPU column computes the six blocks on a low-priority pool of half the cores 
 
 \* Computing only, with native kernels: the blocks' hint columns and packing matrices are computed and compared with the CPU's, but nothing is installed into a matrix that answers and no calls are answered meanwhile: the native build from scratch is not joined to the native fetch.
 
+**A few cells changed, on the CPU alone.** The rows above compute a column block from all its cells. A chain block changes a few of them. The Rayon server can keep the exact hints of one column block per table (32 MiB): when that block changes, it compares the new cells with the published ones and changes only the hints of the columns that differ, then compiles the packing whole from the hints, as before. It can also put the compiled matrix into the table as the compiler leaves it, with no conversion. Every result was compared with today's: the cells, every word of the matrix, the hints, and the answers.
+
+One column block of the read matrix with one value (49 cells of a row) changed, nothing else running. From the new cells in memory to the block published:
+
+| CPU | Values | Today | Hints kept | Matrix handed over | Both | Both, faster by |
+|---|---|---|---|---|---|---|
+| Ryzen 7 7700X | 1M | 332 ms | 301 ms | 259 ms | 227 ms | 1.46× |
+| Ryzen 7 7700X | 10M | 451 ms | 361 ms | 368 ms | 275 ms | 1.64× |
+
+Other changes to the same block, today → both. A row: one row across the block's 2,048 columns. Every cell: each column has more changed cells than the crossover, so its hint is computed whole, as today. No hints kept: the first change to a block after another block's.
+
+| CPU | Values | A row (2,048 cells) | Four values (49, 17, 32 and 16 cells) | Every cell | No hints kept |
+|---|---|---|---|---|---|
+| Ryzen 7 7700X | 1M | 334 ms → 232 ms | 336 ms → 231 ms | 332 ms → 261 ms | 333 ms → 260 ms |
+| Ryzen 7 7700X | 10M | 462 ms → 283 ms | 472 ms → 279 ms | 441 ms → 357 ms | 438 ms → 348 ms |
+
+One chain block that changes one value in each of the six matrices (49, 17, 16, 16, 32 and 16 cells), while the CPU answers 2 calls of 32 a second: the six updates on the low-priority pool of half the cores, the median of 30 chain blocks, and how many took more than 1 s.
+
+| CPU | Values | Today | Both | Faster by | Over 1 s, today | Over 1 s, both | Fetch 32 meanwhile, today → both |
+|---|---|---|---|---|---|---|---|
+| Ryzen 7 7700X | 1M | 1.67 s | 1.20 s | 1.39× | 30 of 30 | 30 of 30 | 62.0 ms → 58.2 ms |
+| Ryzen 7 7700X | 10M | 2.02 s | 1.67 s | 1.21× | 30 of 30 | 30 of 30 | 173 ms → 193 ms |
+
+The whole read matrix built from its cells to a table that answers, with each block's matrix converted (today) or handed over. The compiler is the same, so only the conversion is saved:
+
+| CPU | Values | Today | Matrix handed over | Faster by |
+|---|---|---|---|---|
+| Ryzen 7 7700X | 1M | 2.19 s | 1.59 s | 1.38× |
+| Ryzen 7 7700X | 10M | 7.01 s | 5.46 s | 1.28× |
+
+The packing compiled from the hints is the larger part of an update and is not changed, which bounds the gain. The edits are synthetic. A fetch is not changed by any of this.
+
 ## 4. Fetch 1 value
 
 One request: the wall time from the request's bytes to the answer's bytes.
@@ -142,6 +174,7 @@ What the WebGPU path's buffers hold on the GPU, at most, during each operation (
 - Measured again on 2026-11-27: fetch, update6cuda (1M, 10M); load average 4.2 at its start, 1 MiB of the GPU's memory in use by others.
 - Measured again on 2026-12-03: fetchrayon, update6rayon (1M, 10M); load average 4.7 at its start, 790 MiB of the GPU's memory in use by others.
 - Measured again on 2026-12-15: fetchrayon, update6rayon (1M, 10M); load average 0.9 at its start, 791 MiB of the GPU's memory in use by others.
+- Measured again on 2026-12-15: updaterayon, update6rayonedit (1M, 10M); load average 2.5 at its start, 791 MiB of the GPU's memory in use by others.
 - 1M: the GPU-built matrix answers as the CPU-built one (32 of 32); during the re-dimension the old matrix answered 1 call(s) of 32, 1 equal to the CPU's, in 43.1 ms (p50); fetch 32 while an update runs 264 ms, against 23.0 ms otherwise; no block of 30 over 1 s: yes; the six blocks computed alone on the GPU 50.2 ms, and 257 ms with the GPU idle for 6 s before; the native CUDA build's output equals the CPU's in 3 of 3 blocks; its six blocks alone 35.8 ms, and 38.4 ms after 6 s of idle; CUDA fetch 32: 1.0 ms on the device (first pass 0.4 ms, packing 0.5 ms), and on the host 0.2 ms to read and copy the requests in and 0.1 ms to write the answers, the SHA-256 of the requests (0.1 ms) running while the device works; CUDA: the matrix holds 288 MiB on the device and a call's buffers 106 MiB; one changed column block is written from the host in 6.5 ms, and installed from the block build's buffers in 0.5 ms; CUDA 6× update: 38.1 ms to build the six blocks and 2.5 ms to install them; fetch 32 while it runs 9.5 ms, against 1.6 ms otherwise; no block of 30 over 1 s: yes; the six matrices, the calls' buffers and the build hold 3.7 GiB on the device; Rayon fetch 32 (16 threads, avx512): first pass 18.2 ms, packing 19.4 ms, and 0.1 ms to read the requests and 0.1 ms to write the answers, the SHA-256 of the requests running beside the passes; Rayon: the matrix holds 258 MiB in memory and a call's buffers 7 MiB; one changed column block is copied in in 25.1 ms, or installed without a copy; Rayon 6× update: 1.31 s to build the six blocks on 8 low-priority threads and 168 ms to install them; fetch 32 while it runs 56.5 ms, against 26.2 ms otherwise (round robin over the six matrices); no block of 30 over 1 s: no, 30; the six matrices hold 1.4 GiB in memory; callers at the highest rate of answers per second, for calls of 1 and of 32: the CPU 8 and 4, Rayon 16 and 8, WebGPU 16 and 8, CUDA 2 and 4; upstream's CUDA kernel, fetch 32: first pass 3.6 ms on the device, packing 194 ms on the CPU; WebGPU fetch 32: 2.1 ms on the device.
 - 10M: the GPU-built matrix answers as the CPU-built one (32 of 32); during the re-dimension the old matrix answered 2 call(s) of 32, 2 equal to the CPU's, in 27.4 ms (p50); fetch 32 while an update runs 368 ms, against 35.4 ms otherwise; no block of 30 over 1 s: yes; the six blocks computed alone on the GPU 67.0 ms, and 314 ms with the GPU idle for 6 s before; the native CUDA build's output equals the CPU's in 3 of 3 blocks; its six blocks alone 66.5 ms, and 69.8 ms after 6 s of idle; CUDA fetch 32: 5.2 ms on the device (first pass 3.8 ms, packing 1.2 ms), and on the host 0.7 ms to read and copy the requests in and 0.3 ms to write the answers, the SHA-256 of the requests (0.1 ms) running while the device works; CUDA: the matrix holds 1.5 GiB on the device and a call's buffers 130 MiB; one changed column block is written from the host in 12.0 ms, and installed from the block build's buffers in 1.0 ms; CUDA 6× update: 54.9 ms to build the six blocks and 4.0 ms to install them; fetch 32 while it runs 26.4 ms, against 4.4 ms otherwise; no block of 30 over 1 s: yes; the six matrices, the calls' buffers and the build hold 6.2 GiB on the device; Rayon fetch 32 (16 threads, avx512): first pass 179 ms, packing 53.2 ms, and 0.4 ms to read the requests and 0.3 ms to write the answers, the SHA-256 of the requests running beside the passes; Rayon: the matrix holds 1.4 GiB in memory and a call's buffers 17 MiB; one changed column block is copied in in 50.0 ms, or installed without a copy; Rayon 6× update: 1.69 s to build the six blocks on 8 low-priority threads and 189 ms to install them; fetch 32 while it runs 173 ms, against 110 ms otherwise (round robin over the six matrices); no block of 30 over 1 s: no, 30; the six matrices hold 3.6 GiB in memory; callers at the highest rate of answers per second, for calls of 1 and of 32: the CPU 16 and 16, Rayon 16 and 1, WebGPU 16 and 8, CUDA 4 and 2; upstream's CUDA kernel, fetch 32: first pass 34.0 ms on the device, packing 608 ms on the CPU; WebGPU fetch 32: 11.2 ms on the device.
 

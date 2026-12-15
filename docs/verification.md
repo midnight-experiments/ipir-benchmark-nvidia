@@ -124,6 +124,57 @@ multiplied from there by each request, so the table holds no second copy: 258 Mi
   at 1M (11.4 before) and 57.6 ms at 10M (63.4), a call of 32 takes 38.3 ms (39.0) and 233 ms (236), and the table
   holds 258 MiB (288) and 1,411 MiB (1,496).
 
+### A few cells changed: the hints kept, the matrix handed over (2026-12-14)
+
+`rayon_update` and `rayon_budget --edit … --update full|fast` (`ipir/bench/src/column_update.rs`) compile and publish
+a changed column block on the CPU alone, today's way and with two changes that can each be turned off:
+
+- **The hints kept.** A block's compile computes its exact hints (2,048 words modulo 2^54 for each of 2,048 columns)
+  and compiles the packing from them. The table keeps the hints of one block, 32 MiB, bound to the block published
+  (the same `Arc`). An update compares the new cells with the published ones column by column and adds, for each
+  changed cell at row `g·2048 + k`, the difference times the query polynomial `g` rotated by `k` places, the part
+  past the degree negated. A column with more than 32 changed cells is computed whole. The packing is compiled whole
+  from the hints, as before.
+- **The matrix handed over.** Patch 0005 hands the compiled matrix's storage out of upstream's block (32-bit words,
+  or the bit-packed bytes on an AVX-512 host), and the table takes it as it is. Before, each entry was read back
+  and written again.
+
+What was checked, on the M4 Max (NEON, 32-bit words) and the Ryzen 7 7700X (AVX-512, bit-packed matrices), at
+4,096 × 4,096 and again inside every timed run at 1M and 10M:
+
+- After each update the table equals a table updated today's way: its cells, every word of the matrix, both masks,
+  and the answers to calls of 1, 5 and 32. The kept hints equal the hints computed from the cells.
+- The cases: a first write; another block (the hints kept are one block's, so it is compiled whole and its hints
+  replace them); no change; cells at 0 and 65,535 and at both ends of a column; a row; a column with every cell
+  changed; every cell of the block; a change undone, which gives the first hints back; today's update and a block
+  put in place directly, which both drop the kept hints; an update that fails, then tried again; two writers of one
+  block, where the one that comes late is turned away and changes nothing; writers that race while a reader answers.
+- The crossover of 32 is from a measurement (`rayon_update --sweep`): changing a hint in place costs about the same
+  per changed cell at every size, and a column computed whole grows with the rows. On the 7700X they meet near 128
+  changed cells a column at 2,048 rows and near 512 at 14,336; on the M4 Max, loaded, near 64 and 256.
+- Reversing patches 0003 and 0002 for the stock build still applies with 0005 in place.
+
+Measured on the 7700X through the report's steps `updaterayon` and `update6rayonedit`
+(`results/rtx4090-2026-12-14-report.json`; load average 2.5 at the start, another user's two processes at 100 % of a
+core each throughout). One column block with 49 cells changed, 12 updates a path, medians:
+
+| | Today | Hints kept | Matrix handed over | Both |
+|---|---|---|---|---|
+| 1M, whole update | 332 ms | 301 ms | 259 ms | 227 ms |
+| 1M: hints, packing, put in place | 31.4, 227, 73.2 ms | 1.7, 226, 72.3 ms | 31.4, 226, 0.1 ms | 1.8, 223, 0.0 ms |
+| 10M, whole update | 451 ms | 361 ms | 368 ms | 275 ms |
+| 10M: hints, packing, put in place | 97.6, 239, 86.3 ms | 5.1, 241, 87.3 ms | 97.8, 241, 0.1 ms | 5.4, 240, 0.0 ms |
+
+- The packing is 220 to 240 ms of every path and is not changed: an update cannot be faster than that on this CPU.
+- Six tables changed by one chain block while the CPU answers, 30 chain blocks a path: 1.67 s today against 1.20 s
+  at 1M, and 2.02 s against 1.67 s at 10M. Every chain block took more than the 1 s goal in both paths: six
+  packings on half the cores at low priority take 1.2 to 1.5 s by themselves.
+- A table's build with the matrices handed over: 2.19 s against 1.59 s at 1M and 7.01 s against 5.46 s at 10M (4
+  builds a path).
+- Not measured: the M4 Max and the Ryzen 7 2700X. The M4 Max was loaded by other work throughout (load average 17
+  to 85), so only the checks were run there. A fetch is not changed by this, and its figures in the report are the
+  earlier runs'.
+
 Not checked: any x86-64 CPU from Intel, and a machine with more than one memory node.
 
 `rayon_budget` (a chain block built and installed while six tables answer) does not compare answers: its tables are

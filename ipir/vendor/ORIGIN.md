@@ -81,7 +81,10 @@ differ from what is written above:
 - Patch `../patches/0004-first-pass-hook.patch` adds `NativeServer::respond_with_first_pass` to
   `ipir-sp/src/native.rs` and `CudaKernel::multiply_power_of_two_timed` to `simplepir-kernel/src/cuda.rs`, for timing
   a whole answer with the CUDA kernel, and makes the CUDA release of the bindings a build feature in
-  `simplepir-kernel/Cargo.toml` (`cuda-12`, `cuda-13`). No other copied file is changed.
+  `simplepir-kernel/Cargo.toml` (`cuda-12`, `cuda-13`).
+- Patch `../patches/0005-matrix-handed-over.patch` adds `NativePreprocessed::into_matrix_storage` at the end of
+  `reinspiring/src/native_matrix.rs`: a compiled matrix's storage handed over as it is. No computation changes. No
+  other copied file is changed.
 - The workspace (`../Cargo.toml`) holds these five crates and the benchmark crate `../bench` only; there is no
   `core`, `node` or `wasm` here, and `../Cargo.lock` keeps the versions of the proof of concept's lock for every
   package still used.

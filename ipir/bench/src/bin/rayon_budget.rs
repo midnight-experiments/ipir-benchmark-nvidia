@@ -2,7 +2,7 @@
 //! `metal_budget` for a server without a GPU.
 //!
 //!   rayon_budget <ROWSxCOLS,...> [--set NAME] [--rate 2] [--blocks 30] [--interval-ms 6000] [--baseline-s 20]
-//!     [--pool-threads N]
+//!     [--pool-threads N] [--edit cells49|mixed|row|dense] [--update full|fast]
 //!
 //! The tables named (six for a set of `bench/gpu-build-sets.ts`) stay in memory (`rayon_fetch`) and answer calls of
 //! 32 requests at `--rate` calls a second, round robin over the tables, open loop: call k is due at k / rate
@@ -20,6 +20,17 @@
 //! The tables' cells and first matrices are synthetic (the time does not depend on them): what the answers equal is
 //! checked by `rayon_fetch`, not here.
 //!
+//! With `--edit`, a chain block does not bring a column block of new cells: it changes a few cells of each table's
+//! last column block, the one a growing table writes to. `cells49` changes one record of 49 cells in a row of every
+//! table; `mixed` one record of each table's own width (49, 17, 16, 16, 32 and 16 cells, the six tables in order);
+//! `row` one row across the block's 2,048 columns; `dense` every cell. The edits are synthetic and depend only on
+//! the chain block's number, so both updates replay the same ones. `--update full` is today's update (every hint
+//! from the cells, the matrix converted); `--update fast` keeps the block's hints and hands the matrix over
+//! (`column_update`). Each table's update runs whole (hints, packing, matrix, publication) as one task of the pool,
+//! so `compileMs` is the six updates' wall time and `uploadMs` the longest publication among them; `hintsMs` and
+//! `packMs` are the longest of the six. After the run each table's last block is compared with a whole compile of
+//! its cells (`editChecked`).
+//!
 //! Prints one JSON line in the shape of `budget.ts`'s result: `runs` holds the baseline (`mode: "none"`) and the
 //! run with block work (`mode: "rayon"`), with the block work's times (`blockWorkMs`, `compileMs`, `uploadMs`: the
 //! install) and the calls' latency from the moment a call is due to its answer's bytes, during block work and
@@ -29,9 +40,13 @@ mod packing;
 #[path = "../rayon_fetch.rs"]
 #[allow(dead_code)]
 mod rayon_fetch;
+#[path = "../column_update.rs"]
+#[allow(dead_code)]
+mod column_update;
 
 use ipir_bench::*;
 use ipir_sp::native::NativePublicSetup;
+use column_update::{update_block, Compiler, Plan};
 use packing::{for_packing_blocks, matrix_words};
 use rayon::prelude::*;
 use rayon_fetch::{Block, CpuTuning, RayonFetch, KEY_WORDS};
@@ -94,7 +109,42 @@ fn answer_calls(tables: &[Table], rate: f64, origin: Instant, stop: &AtomicBool)
     }
 }
 
+/// Cells a chain block changes in each table's last column block (`--edit`).
+#[derive(Clone, Copy, PartialEq)]
+enum Edit {
+    Cells49,
+    Mixed,
+    Row,
+    Dense,
+}
+
+/// The widths of the six tables' records, in the order of `bench/gpu-build-sets.ts`: read, nullifier, shielded
+/// groups, Dust groups, first coins, generation groups.
+const RECORD_CELLS: [usize; 6] = [49, 17, 16, 16, 32, 16];
+
+/// Table `i`'s last block's cells after chain block `b`'s edit of `prior`.
+fn edited(edit: Edit, i: usize, b: usize, rows: usize, prior: &[u16]) -> Vec<u16> {
+    let mut rng = Xorshift::new(0xed17 ^ ((b as u32) << 8) ^ i as u32);
+    let mut odd = || (rng.next() as u16) | 1;
+    let mut next = prior.to_vec();
+    let row = [0usize, 2047, 2048, rows - 1, 401, 321, 1555, 355, 599, 344, 734, 1600][b % 12] % rows;
+    let width = match edit {
+        Edit::Cells49 => 49,
+        Edit::Mixed => RECORD_CELLS[i % 6],
+        Edit::Row => BLOCK_COLS,
+        Edit::Dense => {
+            next.iter_mut().for_each(|x| *x ^= odd());
+            return next;
+        }
+    };
+    let start = (b * 137) % (BLOCK_COLS - width + 1);
+    (0..width).for_each(|j| next[(start + j) * rows + row] ^= odd());
+    next
+}
+
 struct Options {
+    edit: Option<Edit>,
+    fast: bool,
     shapes: Vec<(usize, usize)>,
     set: String,
     rate: f64,
@@ -135,9 +185,34 @@ fn run(o: &Options) -> Result<String, String> {
         tables.push(Table { fetch, requests, setup: setup(rows), new_cells: cells(rows, 100 + i as u64) });
     }
     let simd = tables[0].fetch.simd.label();
+    let compilers: Vec<Compiler> = tables.iter().map(|t| Compiler::new(&t.setup)).collect();
+    let plan = if o.fast { Plan::FAST } else { Plan::FULL };
+    let parts = Mutex::new(Vec::<(f64, f64)>::new()); // per chain block: the longest hints and packing of the six
+    let last = |t: &Table| t.fetch.shape.cols / BLOCK_COLS - 1;
+    if o.edit.is_some() {
+        // Each table's last block compiled from its cells, so that both updates start from the same block (and the
+        // fast one from its hints).
+        pool.install(|| tables.par_iter().zip(compilers.par_iter()).try_for_each(|(t, c)| update_block(&t.fetch, c, last(t), t.new_cells.clone(), plan).map(|_| ())))?;
+    }
 
     // One chain block's work; `b` picks the column block each table replaces.
     let block_work = |b: usize| -> Result<(f64, f64), String> {
+        if let Some(edit) = o.edit {
+            let next: Vec<Vec<u16>> = tables.iter().enumerate().map(|(i, t)| Ok(edited(edit, i, b, t.fetch.shape.rows, &t.fetch.block(last(t))?.cells))).collect::<Result<_, String>>()?;
+            let t = Instant::now();
+            let done: Vec<_> = pool.install(|| {
+                (tables.par_iter().zip(compilers.par_iter()).zip(next.par_iter()))
+                    .map(|((table, compiler), cells)| update_block(&table.fetch, compiler, last(table), cells.clone(), plan))
+                    .collect::<Result<_, String>>()
+            })?;
+            let wall = ms(t.elapsed());
+            if done.iter().any(|u| !u.published) {
+                return Err("an update was not published".into());
+            }
+            let longest = |of: fn(&column_update::Update) -> f64| done.iter().map(of).fold(0.0, f64::max);
+            parts.lock().unwrap().push((longest(|u| u.hints_ms), longest(|u| u.pack_ms)));
+            return Ok((wall, longest(|u| u.install_ms)));
+        }
         let t = Instant::now();
         let built: Vec<_> = pool.install(|| {
             tables
@@ -162,6 +237,7 @@ fn run(o: &Options) -> Result<String, String> {
     };
     // Before the clock: the build's first run, and a call on every table.
     block_work(0)?;
+    parts.lock().unwrap().clear();
     for t in &tables {
         t.fetch.respond(&t.requests, 32)?;
     }
@@ -211,6 +287,33 @@ fn run(o: &Options) -> Result<String, String> {
         return Err(e);
     }
 
+    // Not timed: after an edited run, each table's last block is the block a whole compile of its cells gives.
+    let mut edit_json = String::new();
+    if let Some(edit) = o.edit {
+        for (t, c) in tables.iter().zip(&compilers) {
+            let block = t.fetch.block(last(t))?;
+            let whole = c.hints(&block.cells);
+            let matrix = rayon_fetch::Matrix::new(matrix_words(&c.pack(&whole)?, c.q), t.fetch.tuning.matrix);
+            if matrix.words(0, matrix.len()) != block.matrix.words(0, block.matrix.len()) || t.fetch.hints_of(last(t)).is_some_and(|kept| kept != whole) {
+                return Err("after the edits a table's last block is not the block its cells compile to".into());
+            }
+        }
+        let parts = parts.lock().unwrap();
+        edit_json = format!(
+            "\"edit\":{:?},\"update\":{:?},\"editChecked\":true,\"hintBytes\":{},\"hintsMs\":{},\"packMs\":{},",
+            match edit {
+                Edit::Cells49 => "cells49",
+                Edit::Mixed => "mixed",
+                Edit::Row => "row",
+                Edit::Dense => "dense",
+            },
+            if o.fast { "fast" } else { "full" },
+            tables.iter().filter_map(|t| t.fetch.hints_kept()).map(|(_, bytes)| bytes).sum::<usize>(),
+            stats(&parts.iter().map(|p| p.0).collect::<Vec<_>>()),
+            stats(&parts.iter().map(|p| p.1).collect::<Vec<_>>()),
+        );
+    }
+
     let latency = |cs: &[&Call]| stats(&cs.iter().map(|c| c.end - c.due).collect::<Vec<_>>());
     let overlaps = |c: &Call| work.iter().any(|w| c.due < w.1 && c.end > w.0);
     let all: Vec<&Call> = calls.iter().collect();
@@ -219,7 +322,7 @@ fn run(o: &Options) -> Result<String, String> {
     let work_ms: Vec<f64> = work.iter().map(|w| w.1 - w.0).collect();
     let shapes: Vec<String> = o.shapes.iter().map(|(r, c)| format!("{{\"rows\":{r},\"cols\":{c}}}")).collect();
     Ok(format!(
-        "{{\"ok\":true,\"backend\":\"rayon\",\"simd\":{simd:?},\"set\":{:?},\"tables\":[{}],\"rates\":[{rate}],\"modes\":[\"rayon\"],\"blocks\":{},\
+        "{{\"ok\":true,\"backend\":\"rayon\",{edit_json}\"simd\":{simd:?},\"set\":{:?},\"tables\":[{}],\"rates\":[{rate}],\"modes\":[\"rayon\"],\"blocks\":{},\
          \"intervalMs\":{},\"baselineS\":{},\"budgetMs\":{BUDGET_MS},\"goalMs\":{GOAL_MS},\"residentBytes\":{resident},\"callBytes\":{call_bytes},\
          \"rayonThreads\":{},\"logicalCpus\":{},\"poolThreads\":{},\"poolPriority\":{:?},\
          \"tuning\":{:?},\"runs\":[{{\"rate\":{rate},\"mode\":\"none\",\"issued\":{base_issued},\"calls\":{},\"answerLatencyMs\":{}}},\
@@ -266,8 +369,20 @@ fn main() {
     let interval_ms = number(take("--interval-ms"), 6000.0);
     let baseline_s = number(take("--baseline-s"), 20.0);
     let pool_threads = number(take("--pool-threads"), (logical_cpus() / 2).max(1) as f64) as usize;
+    let edit = take("--edit").map(|e| match e.as_str() {
+        "cells49" => Edit::Cells49,
+        "mixed" => Edit::Mixed,
+        "row" => Edit::Row,
+        "dense" => Edit::Dense,
+        _ => panic!("--edit is cells49, mixed, row or dense"),
+    });
+    let fast = match take("--update").as_deref() {
+        None | Some("full") => false,
+        Some("fast") => true,
+        _ => panic!("--update is full or fast"),
+    };
     if args.len() != 1 {
-        eprintln!("usage: rayon_budget <ROWSxCOLS,...> [--set NAME] [--rate 2] [--blocks 30] [--interval-ms 6000] [--baseline-s 20] [--pool-threads N]");
+        eprintln!("usage: rayon_budget <ROWSxCOLS,...> [--set NAME] [--rate 2] [--blocks 30] [--interval-ms 6000] [--baseline-s 20] [--pool-threads N] [--edit cells49|mixed|row|dense] [--update full|fast]");
         std::process::exit(2);
     }
     let shapes: Vec<(usize, usize)> = args[0]
@@ -277,7 +392,7 @@ fn main() {
             (r, c)
         })
         .collect();
-    let o = Options { shapes, set, rate, blocks, interval_ms, baseline_s, pool_threads };
+    let o = Options { edit, fast, shapes, set, rate, blocks, interval_ms, baseline_s, pool_threads };
     match run(&o) {
         Ok(line) => println!("{line}"),
         Err(e) => {

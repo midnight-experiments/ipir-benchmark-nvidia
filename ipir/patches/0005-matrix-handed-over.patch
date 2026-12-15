@@ -1,0 +1,44 @@
+diff -ru a/reinspiring/src/native_matrix.rs b/reinspiring/src/native_matrix.rs
+--- a/reinspiring/src/native_matrix.rs
++++ b/reinspiring/src/native_matrix.rs
+@@ -501,3 +501,40 @@ mod tests {
+         assert!(NativeMatrix::from_blocks(vec![a, bad]).is_err());
+     }
+ }
++
++// Benchmark patch 0005: a compiled matrix's owned storage handed over without a copy. Not part of the API.
++
++/// A compiled matrix's storage, owned: what `NativePreprocessed::into_matrix_storage` hands over.
++#[doc(hidden)]
++pub enum OwnedMatrix {
++    /// Signed 32-bit words, row-major.
++    Narrow(Vec<i32>),
++    /// Signed 27-bit entries, bit-packed row-major (entry `i` in the 27 bits from bit `27 i`), 8 bytes after the
++    /// last.
++    Packed27(Vec<u8>),
++}
++
++impl crate::native::NativePreprocessed {
++    /// The compiled matrix's storage moved out of it, with the matrix's rows and columns. Gives `self` back,
++    /// unchanged, when the storage is mapped from a file, 28-bit or 64-bit, or when a packed row is not whole
++    /// bytes: the caller then reads the matrix through `matrix()`.
++    #[doc(hidden)]
++    #[allow(clippy::result_large_err)]
++    pub fn into_matrix_storage(self) -> Result<(OwnedMatrix, usize, usize), Self> {
++        use crate::prepared_native::Storage;
++        let (rows, cols) = (self.h.rows, self.h.cols);
++        let owned = match &self.h.words {
++            Words::Narrow(Storage::Owned(_)) => true,
++            Words::Packed { bits: 27, data: Storage::Owned(_) } => cols % 8 == 0,
++            _ => false,
++        };
++        if !owned {
++            return Err(self);
++        }
++        match self.h.words {
++            Words::Narrow(Storage::Owned(words)) => Ok((OwnedMatrix::Narrow(words), rows, cols)),
++            Words::Packed { data: Storage::Owned(bytes), .. } => Ok((OwnedMatrix::Packed27(bytes), rows, cols)),
++            _ => unreachable!("checked above"),
++        }
++    }
++}
