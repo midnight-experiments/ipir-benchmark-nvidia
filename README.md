@@ -54,7 +54,7 @@ Then write the tables from the machines' result files, here the three files on `
 .tools/deno/deno run --allow-read --allow-write bench/summary.ts --out REPORT.md --readme README.md --cpu M4 \
   "results/m4-max-2026-12-03-report.json=M4" \
   "results/pop-os-2026-12-03-report.json=RTX 20" \
-  "results/rtx4090-2026-12-03-report.json=RTX 40"
+  "results/rtx4090-2026-12-14-report.json=RTX 40"
 ```
 
 This writes [`REPORT.md`](REPORT.md) and the table under [Quick results summary](#quick-results-summary). No figure
@@ -174,16 +174,16 @@ a second, and a CPU backend ([docs/full-run.md](docs/full-run.md)).
 | Build from scratch | 10M | 2.44 s | 2.44 s | 7.97 s | 5.21 s | 250 ms\* | 966 ms | 1.34 s | 495 ms | 443 ms\* | 317 ms\* |
 | Update, 1×: one column block | 1M | 101 ms | 101 ms | 382 ms | 228 ms | 28.4 ms | 61.5 ms | 59.3 ms | 47.9 ms | 41.8 ms | 23.1 ms |
 | Update, 1×: one column block | 10M | 121 ms | 121 ms | 500 ms | 287 ms | 30.9 ms | 66.9 ms | 71.1 ms | 45.1 ms | 52.4 ms | 34.2 ms |
-| Update, 6×: one chain block | 1M | 544 ms (9.1 %) | 567 ms (9.4 %) | 2.19 s (36.5 %) | 1.76 s (29.3 %) | 95.6 ms (1.6 %) | 266 ms (4.4 %) | 252 ms (4.2 %) | 353 ms (5.9 %) | 113 ms (1.9 %) | 40.6 ms (0.7 %) |
-| Update, 6×: one chain block | 10M | 627 ms (10.4 %) | 953 ms (15.9 %) | 3.90 s (65.0 %) | 1.92 s (32.0 %) | 156 ms (2.6 %) | 264 ms (4.4 %) | does not fit; 268 ms (4.5 %) at 8M | 384 ms (6.4 %) | does not fit; 142 ms (2.4 %) at 5M | 58.9 ms (1.0 %) |
-| Fetch 1 | 1M | 2.4 ms | 1.4 ms | 10.3 ms | 11.4 ms | 0.8 ms | 15.3 ms | 13.2 ms | 12.2 ms | 1.1 ms | 0.4 ms |
-| Fetch 1 | 10M | 11.4 ms | 6.9 ms | 51.2 ms | 63.4 ms | 3.4 ms | 18.3 ms | 18.5 ms | 14.5 ms | 5.4 ms | 1.8 ms |
-| Fetch 32 | 1M | 77.0 ms | 20.5 ms | 131 ms | 39.0 ms | 7.3 ms | 25.2 ms | 25.8 ms | 15.6 ms | 7.9 ms | 1.6 ms |
-| Fetch 32 | 10M | 382 ms | 140 ms | 806 ms | 236 ms | 37.8 ms | 72.5 ms | 81.9 ms | 25.9 ms | 30.3 ms | 6.8 ms |
-| Calls of 1 per second | 1M | 428 | 790 | 102 | 90.8 | 1292 | 546 | 416 | 846 | 953 | 2671 |
-| Calls of 1 per second | 10M | 90.9 | 124 | 20.1 | 18.3 | 286 | 228 | 158 | 407 | 190 | 561 |
-| Calls of 32 per second | 1M | 12.6 (403 values) | 43.4 (1,389 values) | 8.0 (255 values) | 26.5 (847 values) | 145 (4,628 values) | 71.5 (2,288 values) | 63.5 (2,034 values) | 235 (7,533 values) | 147 (4,699 values) | 695 (22,227 values) |
-| Calls of 32 per second | 10M | 2.6 (83 values) | 6.2 (198 values) | 1.3 (40 values) | 4.2 (135 values) | 26.6 (852 values) | 16.8 (537 values) | 13.3 (425 values) | 67.9 (2,172 values) | 27.0 (864 values) | 160 (5,111 values) |
+| Update, 6×: one chain block | 1M | 544 ms (9.1 %) | 567 ms (9.4 %) | 2.19 s (36.5 %) | 1.47 s (24.5 %) | 95.6 ms (1.6 %) | 266 ms (4.4 %) | 252 ms (4.2 %) | 353 ms (5.9 %) | 113 ms (1.9 %) | 40.6 ms (0.7 %) |
+| Update, 6×: one chain block | 10M | 627 ms (10.4 %) | 953 ms (15.9 %) | 3.90 s (65.0 %) | 1.89 s (31.5 %) | 156 ms (2.6 %) | 264 ms (4.4 %) | does not fit; 268 ms (4.5 %) at 8M | 384 ms (6.4 %) | does not fit; 142 ms (2.4 %) at 5M | 58.9 ms (1.0 %) |
+| Fetch 1 | 1M | 2.4 ms | 1.4 ms | 10.3 ms | 10.1 ms | 0.8 ms | 15.3 ms | 13.2 ms | 12.2 ms | 1.1 ms | 0.4 ms |
+| Fetch 1 | 10M | 11.4 ms | 6.9 ms | 51.2 ms | 57.6 ms | 3.4 ms | 18.3 ms | 18.5 ms | 14.5 ms | 5.4 ms | 1.8 ms |
+| Fetch 32 | 1M | 77.0 ms | 20.5 ms | 131 ms | 38.3 ms | 7.3 ms | 25.2 ms | 25.8 ms | 15.6 ms | 7.9 ms | 1.6 ms |
+| Fetch 32 | 10M | 382 ms | 140 ms | 806 ms | 233 ms | 37.8 ms | 72.5 ms | 81.9 ms | 25.9 ms | 30.3 ms | 6.8 ms |
+| Calls of 1 per second | 1M | 428 | 790 | 102 | 101 | 1292 | 546 | 416 | 846 | 953 | 2671 |
+| Calls of 1 per second | 10M | 90.9 | 124 | 20.1 | 19.1 | 286 | 228 | 158 | 407 | 190 | 561 |
+| Calls of 32 per second | 1M | 12.6 (403 values) | 43.4 (1,389 values) | 8.0 (255 values) | 26.7 (854 values) | 145 (4,628 values) | 71.5 (2,288 values) | 63.5 (2,034 values) | 235 (7,533 values) | 147 (4,699 values) | 695 (22,227 values) |
+| Calls of 32 per second | 10M | 2.6 (83 values) | 6.2 (198 values) | 1.3 (40 values) | 4.3 (137 values) | 26.6 (852 values) | 16.8 (537 values) | 13.3 (425 values) | 67.9 (2,172 values) | 27.0 (864 values) | 160 (5,111 values) |
 
 \* Computing only, with native kernels: nothing is installed into a table that answers, and no calls are answered meanwhile.
 
@@ -210,13 +210,13 @@ Medians of `./bench.sh --report`: M4 (Apple M4 Max) on 2026-11-26, RTX 20 (RTX 2
   3.7 times faster still. The 6× update on the CPU alone takes 567 ms at 1M and 953 ms at 10M (9 and 16 % of the
   6 s), against 544 and 627 ms when a GPU answers: at 10M the build and the answers share the cores, and 8 of 30
   chain blocks took longer than the 1 s goal.
-- **Rayon on the two Ryzen CPUs**: a fetch 32 is 8 to 9 times faster than the CPU path on the Ryzen 7 7700X (39.0 ms
-  at 1M and 236 ms at 10M, against 351 ms and 1.89 s) and 2.1 to 2.7 times faster on the Ryzen 7 2700X (131 and
+- **Rayon on the two Ryzen CPUs**: a fetch 32 is 8 to 9 times faster than the CPU path on the Ryzen 7 7700X (38.3 ms
+  at 1M and 233 ms at 10M, against 351 ms and 1.89 s) and 2.1 to 2.7 times faster on the Ryzen 7 2700X (131 and
   806 ms, against 349 ms and 1.72 s). A fetch 1 is no faster on either: one request reads the whole matrix once
-  in both paths, and that takes as long as the memory needs to deliver it (10 to 11 ms at 1M, 51 to 63 ms at 10M).
-  On the 7700X it is 7 % slower than the CPU path; the likely cause is the packing matrix, which the CPU path stores
-  there in 27 bits a word and this path in 32. Every card's own fetch is faster than its host's CPU: CUDA by 17 to 35 times for a fetch 32. The 6×
-  update on these CPUs takes 1.8 to 3.9 s: the block build alone is 1.7 to 2.0 s there, over the 1 s goal in every
+  in both paths, and that takes as long as the memory needs to deliver it (10 ms at 1M, 51 to 58 ms at 10M).
+  On the 7700X this path keeps the packing matrix as the CPU path does, in 27 bits a word, and unpacks a tile at a
+  time, so it holds no second copy. Every card's own fetch is faster than its host's CPU: CUDA by 17 to 35 times for a fetch 32. The 6×
+  update on these CPUs takes 1.5 to 3.9 s: the block build alone is 1.3 to 2.0 s there, over the 1 s goal in every
   chain block with or without a GPU to answer, and at 10M on the 2700X over the 3 s budget in every one.
 - **Fetch 32**: the native kernels are the fastest path on every machine. CUDA is 2.7 to 10 times faster than WebGPU
   on the same card, and Metal 1.9 to 3.5 times faster than WebGPU on the M4. The M4 with Metal is level with the

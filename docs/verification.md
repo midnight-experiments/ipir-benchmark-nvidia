@@ -118,8 +118,11 @@ multiplied from there by each request, so the table holds no second copy: 258 Mi
 - Copying one changed column block in takes longer packed, because the copy packs the matrix: 26 to 30 ms against 19
   to 21 ms at 1M, and 53 to 61 ms against 14 to 15 ms at 10M. A server that takes the matrix from upstream's compile
   has it packed already.
-- The report's Rayon column for this machine was measured on 2026-12-03 with 32-bit words and is left as it is: the
-  host was not idle for a new run.
+- The report's Rayon column for this machine was measured again that evening with the packed matrices, through the
+  report's own two steps and with the host quiet at the start (load average 0.9):
+  `results/rtx4090-2026-12-14-report.json`. Against the run of 2026-12-03 with 32-bit words: a call of 1 takes 10.1 ms
+  at 1M (11.4 before) and 57.6 ms at 10M (63.4), a call of 32 takes 38.3 ms (39.0) and 233 ms (236), and the table
+  holds 258 MiB (288) and 1,411 MiB (1,496).
 
 Not checked: any x86-64 CPU from Intel, and a machine with more than one memory node.
 
