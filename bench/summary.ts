@@ -2,9 +2,11 @@
  * The report: the tables of `REPORT.md`, written from the machines' result files of `bench/report-run.ts`
  * (`./bench.sh --report`). Nothing is typed by hand: a cell is a figure of a result file, or the reason there is none.
  *
- *   deno run --allow-read --allow-write bench/summary.ts [--out REPORT.md] [--readme README.md] [--cpu NAME] FILE=NAME ...
+ *   deno run --allow-read --allow-write bench/summary.ts [--out REPORT.md] [--readme README.md] [--cpu NAME] FILE=NAME[=CPU] ...
  *
- * `FILE=NAME`: a result file and the machine's short name in the column titles ("M4", "RTX 20"). `--cpu NAME`: the
+ * `FILE=NAME`: a result file and the machine's short name in the column titles ("M4", "RTX 20"). `=CPU` after it names
+ * that machine's CPU ("Ryzen 7 2700X"), the title of its Rayon column, which uses no GPU (the name by default).
+ * `--cpu NAME`: the
  * machine whose CPU is the reference column (the first by default). Columns: that CPU; Rayon (a server on the CPU
  * alone, with this benchmark's fetch) on every machine that measured it; native Metal; WebGPU on every machine; CUDA
  * (this benchmark's kernels) on every machine measured with `--cuda`. The fetch tables add upstream's
@@ -33,14 +35,15 @@ const take = (name: string): string | null => {
 const out = take("--out") ?? "REPORT.md";
 const cpuName = take("--cpu");
 const readme = take("--readme");
-if (args.length === 0) throw new Error("usage: summary.ts [--out REPORT.md] [--readme README.md] [--cpu NAME] FILE=NAME ...");
-const machines: { name: string; file: string; r: Any }[] = [];
+if (args.length === 0) throw new Error("usage: summary.ts [--out REPORT.md] [--readme README.md] [--cpu NAME] FILE=NAME[=CPU] ...");
+const machines: { name: string; cpuTitle: string; file: string; r: Any }[] = [];
 for (const a of args) {
-  const i = a.lastIndexOf("=");
-  if (i < 0) throw new Error(`expected FILE=NAME: ${a}`);
+  const i = a.indexOf("=");
+  if (i < 0) throw new Error(`expected FILE=NAME[=CPU]: ${a}`);
+  const [name, cpuTitle] = a.slice(i + 1).split("=");
   const r = JSON.parse(await Deno.readTextFile(a.slice(0, i)));
   if (r.schema !== "ipir-benchmark-report/1") throw new Error(`${a.slice(0, i)}: schema ${r.schema}, expected ipir-benchmark-report/1`);
-  machines.push({ name: a.slice(i + 1), file: a.slice(0, i), r });
+  machines.push({ name: name!, cpuTitle: cpuTitle || name!, file: a.slice(0, i), r });
 }
 const cpu = machines.find((m) => m.name === cpuName) ?? machines[0]!;
 const cudas = machines.filter((m) => m.r.cuda);
@@ -70,7 +73,7 @@ function why(step: Any): string {
   return "failed";
 }
 const size = (m: { r: Any }, s: string): Any => m.r.sizes?.[s] ?? null;
-const header = ["Values", `CPU ${cpu.name}`, ...rayons.map((m) => `Rayon ${m.name}`), "Metal M4", ...machines.map((m) => `WebGPU ${m.name}`), ...cudas.map((m) => `CUDA ${m.name}`)];
+const header = ["Values", `CPU ${cpu.name}`, ...rayons.map((m) => `Rayon ${m.cpuTitle}`), "Metal M4", ...machines.map((m) => `WebGPU ${m.name}`), ...cudas.map((m) => `CUDA ${m.name}`)];
 /** The rows of the README's table: every table of the standard columns that has a name, a row per size. */
 const summary: string[][] = [];
 /**

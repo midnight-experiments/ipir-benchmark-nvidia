@@ -53,8 +53,8 @@ Then write the tables from the machines' result files, here the three files on `
 ```sh
 .tools/deno/deno run --allow-read --allow-write bench/summary.ts --out REPORT.md --readme README.md --cpu M4 \
   "results/m4-max-2026-12-03-report.json=M4" \
-  "results/pop-os-2026-12-03-report.json=RTX 20" \
-  "results/rtx4090-2026-12-14-report.json=RTX 40"
+  "results/pop-os-2026-12-03-report.json=RTX 20=Ryzen 7 2700X" \
+  "results/rtx4090-2026-12-14-report.json=RTX 40=Ryzen 7 7700X"
 ```
 
 This writes [`REPORT.md`](REPORT.md) and the table under [Quick results summary](#quick-results-summary). No figure
@@ -152,8 +152,8 @@ block is 2,048 of its columns.
   build and 1× update are the CPU path's figures on that machine. What is new is the fetch: the CPU path answers one
   request after another and reads the whole matrix from memory for each; the Rayon fetch multiplies a tile of the
   matrix by every request of the call while the tile is in the CPU's cache, with the arithmetic of the CUDA and Metal
-  kernels. It is measured on all three machines. The "Rayon RTX 20" and "Rayon RTX 40" columns are named for their
-  host and use no GPU: they are the Ryzen 7 2700X (AVX2) and the Ryzen 7 7700X (AVX-512).
+  kernels. It is measured on all three machines. Its columns are named for the CPU and use no GPU: the
+  Ryzen 7 2700X (AVX2) is the RTX 20 host's and the Ryzen 7 7700X (AVX-512) the RTX 40 host's.
 - Upstream's CUDA kernel is measured as it is, in two more columns of the report's fetch tables. It is not in the
   table below.
 - Every GPU result is compared with the CPU's: answers byte for byte, built blocks by a SHA-256 digest over every
@@ -168,7 +168,7 @@ a second, and a CPU backend ([docs/full-run.md](docs/full-run.md)).
 ## Quick results summary
 
 <!-- report-summary:start -->
-| Operation | Values | CPU M4 | Rayon M4 | Rayon RTX 20 | Rayon RTX 40 | Metal M4 | WebGPU M4 | WebGPU RTX 20 | WebGPU RTX 40 | CUDA RTX 20 | CUDA RTX 40 |
+| Operation | Values | CPU M4 | Rayon M4 | Rayon Ryzen 7 2700X | Rayon Ryzen 7 7700X | Metal M4 | WebGPU M4 | WebGPU RTX 20 | WebGPU RTX 40 | CUDA RTX 20 | CUDA RTX 40 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | Build from scratch | 1M | 622 ms | 622 ms | 2.37 s | 1.46 s | 78.1 ms\* | 305 ms | 307 ms | 154 ms | 116 ms\* | 57.5 ms\* |
 | Build from scratch | 10M | 2.44 s | 2.44 s | 7.97 s | 5.21 s | 250 ms\* | 966 ms | 1.34 s | 495 ms | 443 ms\* | 317 ms\* |
