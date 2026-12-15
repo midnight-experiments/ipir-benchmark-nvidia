@@ -99,6 +99,28 @@ path's 11.7 and 12.6 ms, and 73.0 and 65.9 ms at 10M against 61.9 and 62.4 ms. I
 (8.2 against 7.1 ms at 1M): the CPU path stores the packing matrix in 27 bits a word on that CPU (`packed27`), this
 path in 32. A kernel that reads the 27-bit storage is not written.
 
+### The compiled matrices bit-packed (2026-12-14)
+
+`rayon_fetch` keeps a block's compiled matrix as upstream's `NativeServer` keeps it on the same CPU: bit-packed at 27
+bits an entry on x86-64 with AVX-512 VBMI, 32-bit words elsewhere (`matrix=27` or `matrix=32` in `IPIR_RAYON_FETCH`
+chooses). A packed matrix is unpacked a tile of 16 rows at a time into a buffer of the thread's, 256 KiB, and
+multiplied from there by each request, so the table holds no second copy: 258 MiB against 288 at 1M, and 1,411 against
+1,496 at 10M.
+
+- With `matrix=27` every check above passes on the M4 Max (2048 × 4096, 1M, 10M) and on the Ryzen 7 7700X (2048 × 4096,
+  1M, 10M), as with `matrix=32`.
+- Timed back to back on the 7700X, twice, while other users' processes used as much CPU as 1 to 17 threads (the machine has 16)
+  (`results/rtx4090-2026-12-14-rayon-matrix.json`), the two storages take the same time within the spread between the
+  two rounds. A call of 32 at 1M: 43.8 and 47.4 ms packed, 45.3 and 40.6 ms as 32-bit words; at 10M: 294 and 242 ms
+  packed, 274 and 252 ms as words. A call of 1 at 1M: 12.1 and 11.7 ms packed, 12.5 and 12.0 ms as words (the CPU
+  path: 12.6 and 11.1 ms); at 10M: 69.0 and 62.1 ms packed, 74.5 and 67.2 ms as words (the CPU path: 68.3 and
+  63.7 ms). So the Rayon fetch of 1 is no longer slower than the CPU path on this CPU.
+- Copying one changed column block in takes longer packed, because the copy packs the matrix: 26 to 30 ms against 19
+  to 21 ms at 1M, and 53 to 61 ms against 14 to 15 ms at 10M. A server that takes the matrix from upstream's compile
+  has it packed already.
+- The report's Rayon column for this machine was measured on 2026-12-03 with 32-bit words and is left as it is: the
+  host was not idle for a new run.
+
 Not checked: any x86-64 CPU from Intel, and a machine with more than one memory node.
 
 `rayon_budget` (a chain block built and installed while six tables answer) does not compare answers: its tables are
