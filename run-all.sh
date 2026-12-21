@@ -138,7 +138,7 @@ if [[ $SYS == 3 && $ANSWER == cpu ]]; then
   echo "the WebGPU adapter is a software rasterizer: the CPU backend runs without the GPU check"; GPU_CHECK=0
 elif [[ $SYS == 3 ]]; then
   echo "ABORT: the WebGPU adapter is a software rasterizer (llvmpipe/lavapipe/SwiftShader); its numbers mean nothing." >&2
-  echo "The NVIDIA Vulkan driver is not being used: see README, Troubleshooting." >&2
+  echo "The NVIDIA Vulkan driver is not being used: see docs/troubleshooting.md." >&2
   exit 3
 elif [[ $SYS != 0 ]]; then
   echo "ABORT: bench/sysinfo.ts failed ($SYS)" >&2; exit 1
@@ -148,7 +148,7 @@ echo "WebGPU adapter: $ADAPTER"
 "$DENO" eval 'const s=JSON.parse(Deno.readTextFileSync(Deno.args[0]));const m=s.nvidiaMemory;console.log(`backend: ${Deno.args[1]}; GPU backend of this host: ${s.gpuBackend}; resizable BAR: ${m?`${m.resizableBar} (BAR1 ${m.bar1TotalMiB} MiB, framebuffer ${m.fbTotalMiB} MiB)`:"n/a"}; memory-budget layer: ${s.memoryBudgetLayer}`)' "$RAW/sysinfo-start.json" "$BACKEND"
 if [[ "$ADAPTER" == ERROR* && $ANSWER == cpu ]]; then
   echo "no usable WebGPU adapter: the CPU backend runs without the GPU check"; GPU_CHECK=0
-elif [[ "$ADAPTER" == ERROR* ]]; then echo "ABORT: no usable WebGPU adapter ($ADAPTER). See README, Troubleshooting." >&2; exit 1; fi
+elif [[ "$ADAPTER" == ERROR* ]]; then echo "ABORT: no usable WebGPU adapter ($ADAPTER). See docs/troubleshooting.md." >&2; exit 1; fi
 if [[ $ANSWER == gpu ]] && command -v nvidia-smi >/dev/null && [[ $ALLOW_NON_NVIDIA == 0 ]] && ! grep -qiE 'nvidia|geforce|rtx|10de|4318' <<<"$ADAPTER"; then
   echo "ABORT: nvidia-smi sees an NVIDIA GPU but WebGPU picked another adapter ($ADAPTER)." >&2
   echo "Try DENO_WEBGPU_BACKEND=vulkan, check vulkaninfo --summary, or pass --allow-non-nvidia." >&2

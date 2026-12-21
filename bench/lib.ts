@@ -49,7 +49,7 @@ export async function openBenchGpu(): Promise<BenchGpu> {
   const gpu = (globalThis.navigator as Navigator | undefined)?.gpu;
   if (!gpu) throw new Error("this Deno has no WebGPU (navigator.gpu is missing)");
   const adapter = await gpu.requestAdapter({ powerPreference: "high-performance" });
-  if (!adapter) throw new Error("no WebGPU adapter found (see the README, Troubleshooting: no adapter)");
+  if (!adapter) throw new Error("no WebGPU adapter found (see docs/troubleshooting.md: no adapter)");
   const info = adapter.info as GPUAdapterInfo & { isFallbackAdapter?: boolean };
   const features = [...adapter.features].map(String).sort();
   const text = [info.vendor, info.architecture, info.device, info.description].join(" ");

@@ -62,7 +62,7 @@ Then:
    ./bench.sh --skip-quick --host <short name> --label "<GPU> + <CPU>"          # the nvidia file, about 100 minutes
    ./bench.sh --skip-quick --host <short name> --label "<GPU> + <CPU>" --cpu --cuda   # or with that host's CPU and cuda_bench
    ```
-   Then send back `results/<short name>-<date>-bundle.tar.gz`, or push (the README's run instructions).
+   Then send back `results/<short name>-<date>-bundle.tar.gz`, or push ([running.md](running.md#sending-results-back)).
 4. `--cuda` measures upstream's CUDA kernel (`simplepir-kernel`, `CudaKernel`) against the WebGPU path. The kernel
    does the first pass of an answer on the GPU, one request at a time, and nothing else, so the comparison is a
    whole answer two ways (`bench/cuda-compare.ts`, in the full run, step 4 of its summary):
