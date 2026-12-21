@@ -130,14 +130,14 @@ if [[ $OS == Linux && $CPU_ONLY == 0 ]]; then
       out=$(probe)
       echo "with the layer, $out"
       if [[ "$out" != *"MiB: ok" ]]; then
-        echo "ABORT: wgpu refuses a 1 GiB buffer even with the layer. See README, Troubleshooting." >&2
+        echo "ABORT: wgpu refuses a 1 GiB buffer even with the layer. See docs/troubleshooting.md." >&2
         exit 1
       fi
     fi
   fi
 fi
 
-# An NVRTC kept beside the tools goes first: for a host whose installed NVRTC is newer than its driver (README, Troubleshooting).
+# An NVRTC kept beside the tools goes first: for a host whose installed NVRTC is newer than its driver (docs/troubleshooting.md).
 for d in "$ROOT"/.tools/nvrtc-*; do
   [[ -d "$d" ]] && export LD_LIBRARY_PATH="$d${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 done
@@ -179,7 +179,7 @@ if [[ $REPORT == 1 ]]; then
   ${KEEP_AWAKE[@]+"${KEEP_AWAKE[@]}"} "$DENO" run --allow-read --allow-write --allow-run --allow-env --allow-sys bench/report-run.ts "${args[@]}" || exit 1
   echo
   echo "== the report's measurements: $OUT"
-  echo "   the tables: $DENO run --allow-read --allow-write bench/summary.ts (README, 'Run instructions')"
+  echo "   the tables: $DENO run --allow-read --allow-write bench/summary.ts (docs/running.md)"
   exit 0
 fi
 

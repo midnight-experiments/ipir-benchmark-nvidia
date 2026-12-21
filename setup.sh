@@ -99,11 +99,11 @@ set -e
 .tools/deno/deno eval 'const s=JSON.parse(Deno.readTextFileSync(Deno.args[0]));const w=s.webgpu??{};console.log(w.error?"ERROR: "+w.error:`${w.summary} (vendor ${w.vendor}, device ${w.device}, timestamp queries: ${w.timestampQuery}, software: ${w.software})`);console.log(`GPU backend: ${s.gpuBackend}; memory-budget layer: ${s.memoryBudgetLayer}`)' /tmp/ipir-bench-sysinfo.$$.json
 cp /tmp/ipir-bench-sysinfo.$$.json /tmp/ipir-bench-sysinfo.$$.keep 2>/dev/null || true
 rm -f /tmp/ipir-bench-sysinfo.$$.json
-[[ $rc == 3 ]] && { echo "the adapter is a software rasterizer: fix the Vulkan driver before running (README, Troubleshooting)"; gpu_ok=0; }
+[[ $rc == 3 ]] && { echo "the adapter is a software rasterizer: fix the Vulkan driver before running (docs/troubleshooting.md)"; gpu_ok=0; }
 # On Linux with an NVIDIA GPU, the adapter must be that GPU (vendor 0x10de = 4318), whatever vulkaninfo could show.
 if [[ "$(uname)" == Linux && $rc == 0 ]] && command -v nvidia-smi >/dev/null; then
   if ! grep -qiE '"vendor": *"?(4318|0x10de|nvidia)' /tmp/ipir-bench-sysinfo.$$.keep 2>/dev/null; then
-    echo "WebGPU did not open the NVIDIA GPU: check the Vulkan driver (README, Troubleshooting)"; gpu_ok=0
+    echo "WebGPU did not open the NVIDIA GPU: check the Vulkan driver (docs/troubleshooting.md)"; gpu_ok=0
   fi
 fi
 rm -f /tmp/ipir-bench-sysinfo.$$.keep

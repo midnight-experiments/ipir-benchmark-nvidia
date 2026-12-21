@@ -426,13 +426,18 @@ if (readme) {
   const cols = ["Operation", ...header];
   const block = [`| ${cols.join(" | ")} |`, `|${cols.map(() => "---").join("|")}|`, ...summary.map((r) => `| ${r.join(" | ")} |`), ""];
   if (summary.some((r) => r.some((c) => c.endsWith("\\*")))) block.push("\\* Computing only, with native kernels: nothing is installed into a table that answers, and no calls are answered meanwhile.", "");
+  // A merged file keeps its first run's date: say until when its steps were measured again.
+  const lastRerun = (r: { date: string; reruns?: { started: string }[] }): string => {
+    const last = (r.reruns ?? []).map((x) => String(x.started).slice(0, 10)).sort().at(-1);
+    return last && last !== r.date ? `, steps measured again up to ${last}` : "";
+  };
   // How many cells hold a figure, and why the others do not.
   const cells = summary.flatMap((r) => r.slice(2));
   const reasons = new Map<string, number>();
   for (const c of cells) if (!/^\d/.test(c)) reasons.set(c.split(";")[0]!, (reasons.get(c.split(";")[0]!) ?? 0) + 1);
   const measured = cells.filter((c) => /^\d/.test(c)).length;
   block.push(`${measured} of the ${cells.length} cells hold a figure${reasons.size ? `; the others: ${[...reasons].map(([k, n]) => `${n} \`${k}\``).join(", ")}` : ""}.`, "");
-  block.push(`Medians of \`./bench.sh --report\`: ${machines.map((m) => `${m.name}${m.r.label ? ` (${m.r.label})` : ""} on ${m.r.date}`).join(", ")}. The 6× rows give the share of the 6 s between two chain blocks in brackets.`);
+  block.push(`Medians of \`./bench.sh --report\`: ${machines.map((m) => `${m.name}${m.r.label ? ` (${m.r.label})` : ""} on ${m.r.date}${lastRerun(m.r)}`).join("; ")}. The 6× rows give the share of the 6 s between two chain blocks in brackets.`);
   await Deno.writeTextFile(readme, `${text.slice(0, a + START.length)}\n${block.join("\n")}\n${text.slice(b)}`);
   console.error(`wrote the table of ${readme}`);
 }

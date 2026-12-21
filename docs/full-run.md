@@ -1,7 +1,7 @@
 # The full run
 
 `./bench.sh` without `--report` runs the full benchmark, about 100 minutes on a GPU. Its results are in
-[other-results.md](other-results.md). The report's shorter run (`./bench.sh --report`) is in the README.
+[other-results.md](other-results.md). The report's shorter run (`./bench.sh --report`) is in the README and [running.md](running.md).
 
 ## What it measures
 
