@@ -4,6 +4,8 @@
 //! after another.
 //!
 //!   rayon_fetch <rows> <cols> [runs] [--expect DIR] [--sweep] [--throughput SECONDS] [--threads N]
+//!   rayon_fetch <rows> <cols> --ways all|WAY,... [--calls 1,2,4,8,16,32] [--rounds N] [--group MS] [--load SECONDS]
+//!     [--load-rounds N] [--callers N] [--probe] [--no-write-check] [--threads N]
 //!
 //! The table and the 32 requests are those of `cpu_fetch` for the shape (the same xorshift cells, setup and
 //! requests). Checked before any timing, each against upstream's result; a difference ends the program with exit
@@ -30,6 +32,29 @@
 //!
 //! `--sweep` times the tilings a call of 32 can have on this CPU, checks every one's answers, lists them on
 //! standard error and reports the fastest as `best` (a value for `IPIR_RAYON_FETCH`). `--threads N` sizes Rayon's pool (default: all logical cores).
+//!
+//! `--ways` compares, in one process and by turns, the ways the packing can read the compiled matrices, and upstream's
+//! whole answer (`all`: those this CPU can run):
+//!
+//! | Way | `IPIR_RAYON_FETCH` | |
+//! |---|---|---|
+//! | `one-pass` | `matrix=27,pack=tile` | a bit-packed tile unpacked one entry at a time |
+//! | `cells-once` | `pack=each` | the cells read once for the call, the packing by upstream's product, one request after another |
+//! | `unpack-8` | `matrix=27,pack=tile8` | as `one-pass`, unpacked eight entries at a time |
+//! | `words` | `matrix=32,pack=tile` | one pass on 32-bit words |
+//! | `direct` | `matrix=27,pack=direct` | one pass on the packed entries where they are |
+//! | `upstream` | | `NativeServer::respond`, one request after another |
+//!
+//! Every way passes the checks above first (`--no-write-check` leaves out the changed column block, whose table
+//! upstream has to build again: for a timed run after one that made the check). Then, for each number of requests in
+//! `--calls`, `--rounds` rounds (default 5): each way in turn makes one call whose answers are checked, then calls for
+//! about `--group` ms (default 80, at least 2 calls), checked as well. Reported per way and call size (`calls`): the
+//! wall time of a call (min, median, max), the processor time of a call over the whole process (`cpuMs`: the median
+//! of the rounds, and the lowest and highest), and the medians of the two passes. `--load SECONDS` then gives the
+//! calls a second, and the processor time of a call, with `--callers` callers (default 8) that each send their next
+//! call when their last one is answered, `--load-rounds` times (default 2), the ways by turns (`load`). `--probe` adds what the
+//! ways are made of: the time to unpack an entry on one thread from the cache, and the rate at which 1, 2, 4, …
+//! threads read the packed matrices.
 #[path = "../packing.rs"]
 mod packing;
 #[path = "../rayon_fetch.rs"]
@@ -40,7 +65,7 @@ use ipir_bench::*;
 use ipir_sp::native::NativeServer;
 use packing::{for_packing_blocks, matrix_words};
 use rayon::prelude::*;
-use rayon_fetch::{Block, CallTiming, CpuTuning, PassTiming, RayonFetch, KEY_WORDS};
+use rayon_fetch::{host_matrix_bits, unpack27, unpack27_eight, Block, CallTiming, CpuTuning, Matrix, Pack, PassTiming, RayonFetch, KEY_WORDS, PACKED_BITS};
 use reinspiring::native::NativeKeys;
 use reinspiring::native_kernel::PreparedU16Query;
 use std::sync::Arc;
@@ -69,13 +94,85 @@ fn slow_bits(bytes: &[u8], offset: usize, bits: usize) -> u64 {
     (0..bits).fold(0u64, |v, i| v | (u64::from((bytes[(offset + i) >> 3] >> ((offset + i) & 7)) & 1) << i))
 }
 
-/// The answers of a table built whole by upstream, one per request.
-fn cpu_answers(s: &Shape, cells: &[u16], requests: &[u8], each: usize) -> Vec<Vec<u8>> {
+/// A table built whole by upstream, and its answers, one per request.
+fn cpu_answers(s: &Shape, cells: &[u16], requests: &[u8], each: usize) -> (NativeServer, Vec<Vec<u8>>) {
     let server = match NativeServer::build_with_concurrency(setup_cols(s.rows, s.cols), cells.to_vec(), 1) {
         Ok(x) => x,
         Err(e) => fail(s, "building the table", &format!("{e:?}")),
     };
-    requests.chunks_exact(each).map(|r| server.respond(r).unwrap().0).collect()
+    let answers = requests.chunks_exact(each).map(|r| server.respond(r).unwrap().0).collect();
+    (server, answers)
+}
+
+/// The changed column block of the write check: which, its new cells and its compiled matrix, and upstream's answers
+/// for the table with it.
+struct Changed {
+    k: usize,
+    cells: Vec<u16>,
+    matrix: Vec<i32>,
+    expected: Vec<Vec<u8>>,
+}
+
+/// The shape's table and requests, and upstream's results for them: what a way of answering has to equal.
+struct Known {
+    s: Shape,
+    each: usize,
+    cells: Vec<u16>,
+    matrices: Vec<Vec<i32>>,
+    requests: Vec<u8>,
+    expected: Vec<Vec<u8>>,
+    /// Upstream's first pass and packing product of every request, unrounded: `[request][column]`.
+    first: Vec<u64>,
+    packing: Vec<u64>,
+    changed: Option<Changed>,
+}
+
+impl Known {
+    fn answer(&self, table: &RayonFetch, count: usize, stage: &str) -> (Vec<Vec<u8>>, CallTiming) {
+        table.respond(&self.requests[..count * self.each], count).unwrap_or_else(|e| fail(&self.s, stage, &e))
+    }
+
+    /// Ends the program when `got` is not `want`.
+    fn must(&self, got: &[Vec<u8>], want: &[Vec<u8>], stage: &str) {
+        let equal = got.iter().zip(want).filter(|(a, b)| a == b).count();
+        if equal != want.len() || got.len() != want.len() {
+            fail(&self.s, stage, &format!("{equal} of {} answers equal", want.len()));
+        }
+    }
+
+    /// Every check of the program's head on `table`; `way` names it in a failure. Gives the times to copy the
+    /// changed block in and to install the first one back.
+    fn check(&self, table: &RayonFetch, way: &str) -> (Vec<f64>, f64) {
+        let (s, each, cols) = (&self.s, self.each, self.s.cols);
+        for count in [32usize, 1, 5] {
+            self.must(&self.answer(table, count, "answering").0, &self.expected[..count], &format!("{way}: comparing a call of {count} with the CPU's answers"));
+        }
+        for count in [32usize, 1, 5] {
+            let first = table.first_pass(&self.requests[..count * each], count).unwrap_or_else(|e| fail(s, "the first pass alone", &e));
+            if first != self.first[..count * cols] {
+                fail(s, &format!("{way}: comparing the first pass with the CPU's"), &format!("a call of {count}: the unrounded sums differ"));
+            }
+            let packing = table.packing_product(&self.requests[..count * each], count).unwrap_or_else(|e| fail(s, "the packing alone", &e));
+            if packing != self.packing[..count * cols] {
+                fail(s, &format!("{way}: comparing the packing product with the CPU's"), &format!("a call of {count}: the unrounded products differ"));
+            }
+        }
+        let Some(changed) = &self.changed else { return (Vec::new(), 0.0) };
+        let mut write = Vec::new();
+        for _ in 0..3 {
+            let w = table.write_block(changed.k, &changed.cells, &changed.matrix).unwrap_or_else(|e| fail(s, "writing a column block", &e));
+            write.push(w.copy + w.layout);
+        }
+        self.must(&self.answer(table, 32, "answering").0, &changed.expected, &format!("{way}: comparing the answers after write_block with the CPU's"));
+        // The original block back, from buffers handed over: nothing is copied.
+        let range = changed.k * BLOCK_COLS * s.rows..(changed.k + 1) * BLOCK_COLS * s.rows;
+        let original = Arc::new(Block::new(self.cells[range].to_vec(), self.matrices[changed.k].clone(), &table.tuning));
+        let t = Instant::now();
+        table.install_block(changed.k, original).unwrap_or_else(|e| fail(s, "installing a column block", &e));
+        let install_ms = ms(t.elapsed());
+        self.must(&self.answer(table, 32, "answering").0, &self.expected, &format!("{way}: comparing the answers after the block was installed back"));
+        (write, install_ms)
+    }
 }
 
 fn main() {
@@ -89,9 +186,23 @@ fn main() {
     let expect = value("--expect");
     let throughput_s: Option<f64> = value("--throughput").map(|v| v.parse().unwrap());
     let threads: Option<usize> = value("--threads").map(|v| v.parse().unwrap());
-    let sweep = args.iter().position(|a| a == "--sweep").map(|i| args.remove(i)).is_some();
+    let ways = value("--ways");
+    let number = |v: Option<String>, default: f64| v.map_or(default, |v| v.parse().unwrap());
+    let counts: Vec<usize> = value("--calls").map_or(vec![1, 2, 4, 8, 16, 32], |v| v.split(',').map(|n| n.parse().unwrap()).collect());
+    let plan = Plan {
+        rounds: number(value("--rounds"), 5.0) as usize,
+        group_ms: number(value("--group"), 80.0),
+        load_s: number(value("--load"), 0.0),
+        load_rounds: number(value("--load-rounds"), 2.0) as usize,
+        callers: number(value("--callers"), 8.0) as usize,
+        counts,
+    };
+    let mut flag = |name: &str| args.iter().position(|a| a == name).map(|i| args.remove(i)).is_some();
+    let (sweep, probe, no_write_check) = (flag("--sweep"), flag("--probe"), flag("--no-write-check"));
     if args.len() < 2 {
         eprintln!("usage: rayon_fetch <rows> <cols> [runs] [--expect DIR] [--sweep] [--throughput SECONDS] [--threads N]");
+        eprintln!("       rayon_fetch <rows> <cols> --ways all|WAY,... [--calls 1,2,4,8,16,32] [--rounds N] [--group MS] [--load SECONDS]");
+        eprintln!("         [--load-rounds N] [--callers N] [--probe] [--no-write-check] [--threads N]");
         std::process::exit(2);
     }
     if let Some(n) = threads {
@@ -114,7 +225,9 @@ fn main() {
 
     // Upstream's answers: what this path has to equal.
     let t = Instant::now();
-    let expected = cpu_answers(&s, &cells, &requests, each);
+    let (server, expected) = cpu_answers(&s, &cells, &requests, each);
+    // Only `--ways` times upstream's table.
+    let server = ways.is_some().then_some(server);
     let build_ms = ms(t.elapsed());
     if let Some(dir) = &expect {
         let dumped = std::fs::read(format!("{dir}/answers.bin")).unwrap();
@@ -150,63 +263,40 @@ fn main() {
         cpu_first[g * cols..(g + 1) * cols].par_iter_mut().zip(cells.par_chunks_exact(rows)).for_each(|(out, col)| *out = query.dot(col));
     }
 
-    let t = Instant::now();
-    let mut table = RayonFetch::new(rows, cols, id, tuning, &cells, &matrices).unwrap_or_else(|e| fail(&s, "copying the table", &e));
-    let upload_ms = ms(t.elapsed());
-
-    // Equality, before any timing.
-    let answer = |table: &RayonFetch, count: usize, stage: &str| -> (Vec<Vec<u8>>, CallTiming) {
-        table.respond(&requests[..count * each], count).unwrap_or_else(|e| fail(&s, stage, &e))
-    };
-    let must = |got: &[Vec<u8>], want: &[Vec<u8>], stage: &str| {
-        let equal = got.iter().zip(want).filter(|(a, b)| a == b).count();
-        if equal != want.len() || got.len() != want.len() {
-            fail(&s, stage, &format!("{equal} of {} answers equal", want.len()));
-        }
-    };
-    for count in [32usize, 1, 5] {
-        must(&answer(&table, count, "answering").0, &expected[..count], &format!("comparing a call of {count} with the CPU's answers"));
-    }
-    for count in [32usize, 1] {
-        let first = table.first_pass(&requests[..count * each], count).unwrap_or_else(|e| fail(&s, "the first pass alone", &e));
-        if first != cpu_first[..count * cols] {
-            fail(&s, "comparing the first pass with the CPU's", &format!("a call of {count}: the unrounded sums differ"));
-        }
-        let packing = table.packing_product(&requests[..count * each], count).unwrap_or_else(|e| fail(&s, "the packing alone", &e));
-        if packing != cpu_packing[..count * cols] {
-            fail(&s, "comparing the packing product with the CPU's", &format!("a call of {count}: the unrounded products differ"));
-        }
-    }
-
     // A changed column block: new cells for one block, upstream's answers for the table with them.
-    let kb = blocks / 2;
-    let block_range = kb * BLOCK_COLS * rows..(kb + 1) * BLOCK_COLS * rows;
-    let mut changed_cells = cells.clone();
-    for c in &mut changed_cells[block_range.clone()] {
-        *c = rng.next() as u16;
+    let changed = (!no_write_check).then(|| {
+        let k = blocks / 2;
+        let range = k * BLOCK_COLS * rows..(k + 1) * BLOCK_COLS * rows;
+        let mut changed_cells = cells.clone();
+        for c in &mut changed_cells[range.clone()] {
+            *c = rng.next() as u16;
+        }
+        let changed_expected = cpu_answers(&s, &changed_cells, &requests, each).1;
+        if changed_expected == expected {
+            fail(&s, "changing a column block", "the changed block left the answers the same");
+        }
+        let mut matrix = Vec::new();
+        for_packing_blocks(&setup, &changed_cells[range.clone()], |_, pre| matrix = matrix_words(&pre, q));
+        Changed { k, cells: changed_cells[range].to_vec(), matrix, expected: changed_expected }
+    });
+    let known = Known { s, each, cells, matrices, requests, expected, first: cpu_first, packing: cpu_packing, changed };
+    if let (Some(names), Some(server)) = (&ways, &server) {
+        println!("{}", compare_ways(&known, names, tuning, id, server, &plan, probe));
+        return;
     }
-    let expected_changed = cpu_answers(&s, &changed_cells, &requests, each);
-    if expected_changed == expected {
-        fail(&s, "changing a column block", "the changed block left the answers the same");
-    }
-    let mut changed_matrix = Vec::new();
-    for_packing_blocks(&setup, &changed_cells[block_range.clone()], |_, pre| changed_matrix = matrix_words(&pre, q));
-    let mut write = Vec::new();
-    for _ in 0..3 {
-        let w = table.write_block(kb, &changed_cells[block_range.clone()], &changed_matrix).unwrap_or_else(|e| fail(&s, "writing a column block", &e));
-        write.push(w.copy + w.layout);
-    }
-    must(&answer(&table, 32, "answering").0, &expected_changed, "comparing the answers after write_block with the CPU's");
-    // The original block back, from buffers handed over: nothing is copied.
-    let original = Arc::new(Block::new(cells[block_range].to_vec(), matrices[kb].clone(), table.tuning.matrix));
+
     let t = Instant::now();
-    table.install_block(kb, original).unwrap_or_else(|e| fail(&s, "installing a column block", &e));
-    let install_ms = ms(t.elapsed());
-    must(&answer(&table, 32, "answering").0, &expected, "comparing the answers after the block was installed back");
+    let mut table = RayonFetch::new(rows, cols, id, tuning, &known.cells, &known.matrices).unwrap_or_else(|e| fail(&known.s, "copying the table", &e));
+    let upload_ms = ms(t.elapsed());
+    // Equality, before any timing.
+    let (write, install_ms) = known.check(&table, "rayon");
+    let Known { s, requests, expected, .. } = &known;
+    let answer = |table: &RayonFetch, count: usize, stage: &str| known.answer(table, count, stage);
+    let must = |got: &[Vec<u8>], want: &[Vec<u8>], stage: &str| known.must(got, want, stage);
 
     let mut best = String::new();
     if sweep {
-        best = run_sweep(&s, &mut table, &requests, each, &expected);
+        best = run_sweep(s, &mut table, requests, each, expected);
         for count in [32usize, 1, 5] {
             must(&answer(&table, count, "answering").0, &expected[..count], "comparing a call with the swept tuning with the CPU's answers");
         }
@@ -242,7 +332,7 @@ fn main() {
         let line = throughput_json(seconds, &CALLERS, &mut |count, callers| {
             calls_per_second(callers, seconds, &|| table.respond(&requests[..count * each], count).map(|_| ()))
         });
-        format!("{},", line.unwrap_or_else(|e| fail(&s, "measuring the calls per second", &e)))
+        format!("{},", line.unwrap_or_else(|e| fail(s, "measuring the calls per second", &e)))
     });
     println!(
         "{{\"ok\":true,\"backend\":\"rayon\",\"simd\":{:?},\"rows\":{rows},\"cols\":{cols},\"cells\":{},\"colBlocks\":{blocks},\
@@ -266,6 +356,245 @@ fn main() {
         throughput,
         calls.join(","),
     );
+}
+
+/// What `--ways` measures (the program's head says how).
+struct Plan {
+    counts: Vec<usize>,
+    rounds: usize,
+    group_ms: f64,
+    load_s: f64,
+    load_rounds: usize,
+    callers: usize,
+}
+
+/// The processor time this process has used, all its threads together, in milliseconds.
+fn cpu_ms() -> f64 {
+    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `t` is a timespec to write to.
+    assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut t) }, 0, "the process's processor time");
+    t.tv_sec as f64 * 1e3 + t.tv_nsec as f64 / 1e6
+}
+
+/// `"min":…,"median":…,"max":…` of `xs`.
+fn spread(xs: &[f64]) -> String {
+    let (low, high) = xs.iter().fold((f64::INFINITY, 0.0f64), |(l, h), &x| (l.min(x), h.max(x)));
+    format!("{{\"min\":{low:.3},\"median\":{:.3},\"max\":{high:.3}}}", median(xs))
+}
+
+/// One way of answering a call: a table and its tuning, or upstream's.
+struct Way {
+    name: &'static str,
+    /// The table it reads, by its place in the list of tables, and how; `None` for upstream's.
+    on: Option<(usize, CpuTuning)>,
+}
+
+/// `--ways`: every way checked, then timed by turns. Returns the JSON line.
+fn compare_ways(known: &Known, names: &str, base: CpuTuning, id: [u8; 32], server: &NativeServer, plan: &Plan, probe: bool) -> String {
+    let (s, each) = (&known.s, known.each);
+    let packed = host_matrix_bits() == PACKED_BITS;
+    // The ways this CPU can run. `one-pass`, `unpack-8` and `direct` read one table; the others keep the matrix apart.
+    let mut list: Vec<(&'static str, Option<CpuTuning>)> = Vec::new();
+    if packed {
+        list.push(("one-pass", Some(CpuTuning { matrix: PACKED_BITS, pack: Pack::Tile, ..base })));
+    }
+    list.push(("cells-once", Some(CpuTuning { matrix: host_matrix_bits(), pack: Pack::Each, ..base })));
+    if packed {
+        list.push(("unpack-8", Some(CpuTuning { matrix: PACKED_BITS, pack: Pack::Tile8, ..base })));
+    }
+    list.push(("words", Some(CpuTuning { matrix: 32, pack: Pack::Tile, ..base })));
+    if packed {
+        list.push(("direct", Some(CpuTuning { matrix: PACKED_BITS, pack: Pack::Direct, ..base })));
+    }
+    list.push(("upstream", None));
+    if names != "all" {
+        let wanted: Vec<&str> = names.split(',').collect();
+        if let Some(unknown) = wanted.iter().find(|w| !list.iter().any(|(name, _)| name == *w)) {
+            fail(s, "reading --ways", &format!("`{unknown}` is not a way this CPU can run"));
+        }
+        list.retain(|(name, _)| wanted.contains(name));
+    }
+    let mut tables: Vec<RayonFetch> = Vec::new();
+    let ways: Vec<Way> = list
+        .into_iter()
+        .map(|(name, tuning)| {
+            let on = tuning.map(|t| {
+                let storage = |t: &CpuTuning| (t.matrix, t.pack == Pack::Each);
+                let at = tables.iter().position(|x| storage(&x.tuning) == storage(&t)).unwrap_or_else(|| {
+                    tables.push(RayonFetch::new(s.rows, s.cols, id, t, &known.cells, &known.matrices).unwrap_or_else(|e| fail(s, "copying the table", &e)));
+                    tables.len() - 1
+                });
+                (at, t)
+            });
+            Way { name, on }
+        })
+        .collect();
+    // Equality, before any timing.
+    for way in &ways {
+        if let Some((at, t)) = way.on {
+            tables[at].tuning = t;
+            known.check(&tables[at], way.name);
+            eprintln!("{}: equal", way.name);
+        }
+    }
+
+    // A call: its answers, and the time of its two passes.
+    let upstream = |count: usize| -> Result<(Vec<Vec<u8>>, f64, f64), String> {
+        let (mut answers, mut scan, mut pack) = (Vec::with_capacity(count), 0.0, 0.0);
+        for r in known.requests[..count * each].chunks_exact(each) {
+            let (a, t) = server.respond(r).map_err(|e| format!("{e:?}"))?;
+            answers.push(a);
+            scan += ms(t.matrix_vector);
+            pack += ms(t.packing);
+        }
+        Ok((answers, scan, pack))
+    };
+    let call = |tables: &[RayonFetch], way: &Way, count: usize| -> Result<(Vec<Vec<u8>>, f64, f64), String> {
+        match way.on {
+            Some((at, _)) => tables[at].respond(&known.requests[..count * each], count).map(|(a, t)| (a, t.scan, t.pack)),
+            None => upstream(count),
+        }
+    };
+    #[derive(Clone, Default)]
+    struct Times {
+        wall: Vec<f64>,
+        scan: Vec<f64>,
+        pack: Vec<f64>,
+        cpu: Vec<f64>,
+        rate: Vec<f64>,
+        load_cpu: Vec<f64>,
+    }
+    let n = ways.len();
+    let mut times = vec![vec![Times::default(); plan.counts.len()]; n];
+    for (c, &count) in plan.counts.iter().enumerate() {
+        for i in 0..plan.rounds * n {
+            // Another way first in every round.
+            let w = (i + i / n) % n;
+            let way = &ways[w];
+            if let Some((at, t)) = way.on {
+                tables[at].tuning = t;
+            }
+            let stage = format!("{}: a call of {count}", way.name);
+            let run = || call(&tables, way, count).unwrap_or_else(|e| fail(s, &stage, &e));
+            let t = Instant::now();
+            known.must(&run().0, &known.expected[..count], &stage);
+            let calls = (plan.group_ms / ms(t.elapsed())).ceil().clamp(2.0, 200.0) as usize;
+            let mut answers = Vec::with_capacity(calls);
+            let x = &mut times[w][c];
+            let cpu = cpu_ms();
+            for _ in 0..calls {
+                let t = Instant::now();
+                let (a, scan, pack) = run();
+                x.wall.push(ms(t.elapsed()));
+                x.scan.push(scan);
+                x.pack.push(pack);
+                answers.push(a);
+            }
+            x.cpu.push((cpu_ms() - cpu) / calls as f64);
+            answers.iter().for_each(|a| known.must(a, &known.expected[..count], &stage));
+        }
+        let line = |times: &[Vec<Times>], f: fn(&Times) -> &Vec<f64>| ways.iter().zip(times).map(|(w, t)| format!("{} {:.1}", w.name, median(f(&t[c])))).collect::<Vec<_>>().join(", ");
+        eprintln!("call of {count}: wall ms: {}; processor ms: {}", line(&times, |t| &t.wall), line(&times, |t| &t.cpu));
+        if plan.load_s > 0.0 {
+            for i in 0..plan.load_rounds * n {
+                let w = (i + i / n) % n;
+                let way = &ways[w];
+                if let Some((at, t)) = way.on {
+                    tables[at].tuning = t;
+                }
+                let (t, cpu) = (Instant::now(), cpu_ms());
+                let rate = calls_per_second(plan.callers, plan.load_s, &|| call(&tables, way, count).map(|_| ())).unwrap_or_else(|e| fail(s, "measuring the calls per second", &e));
+                times[w][c].load_cpu.push((cpu_ms() - cpu) / (rate * t.elapsed().as_secs_f64()));
+                times[w][c].rate.push(rate);
+            }
+            eprintln!("call of {count}, {} callers: calls a second: {}; processor ms: {}", plan.callers, line(&times, |t| &t.rate), line(&times, |t| &t.load_cpu));
+        }
+    }
+    let list = |xs: &[f64]| xs.iter().map(|x| format!("{x:.2}")).collect::<Vec<_>>().join(",");
+    let of_way = |(way, times): (&Way, &Vec<Times>)| {
+        let (tuning, storage, bytes) = match way.on {
+            Some((at, t)) => (t.label(), tables[at].matrix_storage(), tables[at].resident_bytes()),
+            None => (String::new(), server.matrix_storage()[0].label(), server.database_bytes() + server.coefficient_bytes()),
+        };
+        let calls = plan.counts.iter().zip(times).map(|(count, t)| {
+            format!("\"{count}\":{{\"calls\":{},\"wallMs\":{},\"cpuMs\":{},\"scanMs\":{:.3},\"packMs\":{:.3}}}", t.wall.len(), spread(&t.wall), spread(&t.cpu), median(&t.scan), median(&t.pack))
+        });
+        let mut out = format!("\"{}\":{{\"tuning\":{tuning:?},\"matrixStorage\":{storage:?},\"tableBytes\":{bytes},\"calls\":{{{}}}", way.name, calls.collect::<Vec<_>>().join(","));
+        if plan.load_s > 0.0 {
+            let load = plan.counts.iter().zip(times).map(|(count, t)| {
+                format!("\"{count}\":{{\"callsPerSecond\":{:.2},\"cpuMs\":{:.3},\"rounds\":[{}]}}", median(&t.rate), median(&t.load_cpu), list(&t.rate))
+            });
+            out += &format!(",\"load\":{{{}}}", load.collect::<Vec<_>>().join(","));
+        }
+        out + "}"
+    };
+    format!(
+        "{{\"ok\":true,\"backend\":\"rayon\",\"mode\":\"ways\",\"simd\":{:?},\"rows\":{},\"cols\":{},\"colBlocks\":{},\"rayonThreads\":{},\"logicalCpus\":{},\"hostMatrixBits\":{},\
+         \"rounds\":{},\"loadSeconds\":{},\"loadCallers\":{},\"checked\":[\"answers of a call of 32, of 1 and of 5\",\"first pass unrounded\",\"packing product unrounded\"{}],{}\
+         \"ways\":{{{}}}}}",
+        rayon_fetch::Simd::detect().label(),
+        s.rows,
+        s.cols,
+        s.cols / BLOCK_COLS,
+        rayon::current_num_threads(),
+        logical_cpus(),
+        host_matrix_bits(),
+        plan.rounds,
+        plan.load_s,
+        plan.callers,
+        if known.changed.is_some() { ",\"write_block of a changed block\",\"block installed back\"" } else { "" },
+        if probe { format!("\"probe\":{},", run_probe(known)) } else { String::new() },
+        ways.iter().zip(&times).map(of_way).collect::<Vec<_>>().join(","),
+    )
+}
+
+/// What the ways are made of. `unpackNs`: the time to unpack one entry on one thread, from a tile of 16 rows that stays
+/// in its cache. `readGBs`: the rate at which 1, 2, 4, … threads read the shape's packed matrices, over and over.
+fn run_probe(known: &Known) -> String {
+    let packed: Vec<Vec<u8>> = known
+        .matrices
+        .iter()
+        .map(|m| match Matrix::new(m.clone(), PACKED_BITS) {
+            Matrix::Packed27(bytes) => bytes,
+            _ => fail(&known.s, "the probe", "a matrix entry outside 27 bits"),
+        })
+        .collect();
+    let mut out = vec![0i32; 16 * KEY_WORDS];
+    let mut unpack = |f: fn(&[u8], usize, &mut [i32])| -> f64 {
+        let xs: Vec<f64> = (0..5)
+            .map(|_| {
+                let t = Instant::now();
+                for _ in 0..100 {
+                    f(std::hint::black_box(&packed[0]), 0, &mut out);
+                    std::hint::black_box(&mut out);
+                }
+                ms(t.elapsed()) * 1e6 / (100 * out.len()) as f64
+            })
+            .collect();
+        median(&xs)
+    };
+    let one = unpack(unpack27);
+    let eight = (host_matrix_bits() == PACKED_BITS).then(|| unpack(unpack27_eight));
+    let bytes: usize = packed.iter().map(Vec::len).sum();
+    let read = |threads: usize| -> f64 {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+        let once = || {
+            let t = Instant::now();
+            let sum: u64 = pool.install(|| {
+                packed.par_iter().flat_map(|m| m.par_chunks(1 << 18)).map(|c| c.chunks_exact(8).fold(0u64, |a, w| a ^ u64::from_le_bytes(w.try_into().unwrap()))).reduce(|| 0, |a, b| a ^ b)
+            });
+            std::hint::black_box(sum);
+            bytes as f64 / t.elapsed().as_secs_f64() / 1e9
+        };
+        once();
+        median(&(0..7).map(|_| once()).collect::<Vec<_>>())
+    };
+    let rates: Vec<String> = (0..).map(|i| 1usize << i).take_while(|&t| t <= rayon::current_num_threads()).map(|t| format!("\"{t}\":{:.1}", read(t))).collect();
+    format!(
+        "{{\"unpackNs\":{{\"one\":{one:.3},\"eight\":{}}},\"matrixBytes\":{bytes},\"readGBs\":{{{}}}}}",
+        eight.map_or("null".into(), |x| format!("{x:.3}")),
+        rates.join(",")
+    )
 }
 
 /// Times the tilings of a call of 32; every one's answers are checked. Leaves the table on the fastest and returns

@@ -97,7 +97,7 @@ A call of 1 on the Ryzen CPUs is bound by memory speed in both paths: it reads t
 Timed back to back under the same load on the 7700X, the Rayon fetch 1 took 12.3 and 12.8 ms at 1M against the CPU
 path's 11.7 and 12.6 ms, and 73.0 and 65.9 ms at 10M against 61.9 and 62.4 ms. Its packing pass is the slower part
 (8.2 against 7.1 ms at 1M): the CPU path stores the packing matrix in 27 bits a word on that CPU (`packed27`), this
-path in 32. A kernel that reads the 27-bit storage is not written.
+path in 32. A kernel that reads the 27-bit storage was not written then; it is now (`pack=direct`, below).
 
 ### The compiled matrices bit-packed (2026-12-14)
 
@@ -123,6 +123,90 @@ multiplied from there by each request, so the table holds no second copy: 258 Mi
   `results/rtx4090-2026-12-14-report.json`. Against the run of 2026-12-03 with 32-bit words: a call of 1 takes 10.1 ms
   at 1M (11.4 before) and 57.6 ms at 10M (63.4), a call of 32 takes 38.3 ms (39.0) and 233 ms (236), and the table
   holds 258 MiB (288) and 1,411 MiB (1,496).
+
+### Reading the bit-packed matrices faster (2026-12-23)
+
+On a CPU with AVX-512 VBMI the packing unpacks the matrices one entry at a time in a scalar loop: 17 million entries for
+two column blocks, whatever the number of requests. A cloud VM showed that this can cost more than the rest of a small
+call, while the runs of 2026-12-14 on the 7700X had shown nothing of it. `pack=` in `IPIR_RAYON_FETCH` now chooses how
+the packing reads the matrices, and `rayon_fetch <rows> <cols> --ways all` compares the ways in one process, by turns:
+
+| Way | How the packing reads the matrices |
+|---|---|
+| `one-pass` (`pack=tile`, the default) | one pass for the call, a tile unpacked one entry at a time |
+| `cells-once` (`pack=each`) | by upstream's product on its packed matrix, one request after another; the cells are still read once |
+| `unpack-8` (`pack=tile8`) | as `one-pass`, unpacked eight entries at a time with AVX-512 VBMI |
+| `words` (`matrix=32`) | one pass on 32-bit words: 32 MiB a column block, not 27 |
+| `direct` (`pack=direct`) | one pass on the packed entries where they are: eight go into a register and are multiplied by up to four requests |
+| `upstream` | `NativeServer::respond`, one request after another |
+
+Every way passes every check above, the call of 5 now also for the two unrounded sums, at 2,048 × 4,096, 10,240 × 4,096
+and 1M on both machines, and at 10M on the 7700X. The answers of the timed calls are compared too, not those under load.
+
+Processor time of a call at 10,240 × 4,096, in ms (medians; the wall times, the other shapes and the calls a second are in
+[results/2026-12-23-packing-ways.md](../results/2026-12-23-packing-ways.md)):
+
+| CPU | Requests | `one-pass` | `cells-once` | `unpack-8` | `words` | `direct` | `upstream` |
+|---|---|---|---|---|---|---|---|
+| Xeon 8581C (VM), 4 threads on 2 cores | 1 | 75.2 | 28.6 | 38.7 | 33.8 | 29.0 | 24.4 |
+|  | 2 | 97.1 | 50.5 | 60.8 | 57.7 | 46.8 | 46.6 |
+|  | 4 | 138 | 93.9 | 104 | 101 | 86.6 | 89.0 |
+|  | 8 | 223 | 188 | 197 | 192 | 170 | 168 |
+|  | 16 | 396 | 363 | 372 | 368 | 325 | 337 |
+|  | 32 | 693 | 665 | 698 | 724 | 627 | 606 |
+| 7700X, 4 threads kept on 2 cores | 1 | 32.7 | 14.7 | 18.7 | 17.2 | 14.8 | 9.3 |
+|  | 2 | 41.9 | 25.3 | 28.5 | 27.1 | 22.6 | 18.5 |
+|  | 4 | 60.6 | 46.1 | 47.9 | 46.4 | 38.4 | 37.0 |
+|  | 8 | 98.6 | 87.3 | 86.8 | 85.6 | 72.2 | 74.1 |
+|  | 16 | 176 | 169 | 165 | 163 | 140 | 147 |
+|  | 32 | 328 | 334 | 320 | 319 | 274 | 295 |
+| 7700X, 16 threads on 8 cores | 1 | 41.7 | 32.2 | 33.6 | 35.2 | 31.9 | 33.3 |
+|  | 2 | 47.7 | 42.3 | 38.6 | 39.8 | 35.2 | 65.3 |
+|  | 4 | 66.4 | 62.6 | 56.6 | 55.2 | 47.7 | 133 |
+|  | 8 | 102 | 95.1 | 90.9 | 90.0 | 75.6 | 266 |
+|  | 16 | 180 | 187 | 172 | 169 | 146 | 535 |
+|  | 32 | 338 | 364 | 324 | 326 | 284 | 1079 |
+
+- **`direct` takes the least time of the ways that read the cells once, on both CPUs.** From 2 requests on it is ahead at
+  every shape, by up to 40 % of the next best; only for 2 requests at 1M and 10M on 16 threads is `unpack-8` as fast. For
+  1 request it does the same work as `cells-once` and takes the same time; once, under load at 1M on 16 threads,
+  `cells-once` answered 5 % more calls a second. It needs no other storage and no threshold.
+- `cells-once` helps small calls only. It reads the matrices from memory once a request: on the 7700X with 16 threads it is
+  slower than `one-pass` from 2 requests at 10M, from 4 at 1M and from 16 on the two smaller tables; with 4 threads on
+  2 cores, at 32. On the VM it never takes more processor time, but at 10,240 × 4,096 with 32 requests its wall time was
+  5 and 22 % longer in the two runs.
+- `unpack-8` and `words` remove most of the cost of a small call, and stay behind `direct` but for that case.
+- For a call of 1 with 4 threads kept on 2 cores, `upstream` takes less processor time than `direct`: 12 to 37 % less on the
+  7700X, 4 to 16 % on the VM. The difference is the first pass, which upstream makes on re-tiled cells with AVX-512 VNNI.
+  The packing takes the same time. With 16 threads the two are about equal for 1 request, and `upstream` takes about twice
+  the time for 2.
+- CPUs that keep 32-bit words are not changed: the default way of this program and of the one before it take the same
+  time on the Ryzen 7 2700X and on the M4 Max, within the spread between runs
+  (`results/2026-12-23-packing-default-unchanged.json`).
+
+**Why the 7700X showed nothing on 2026-12-14.** Its memory was the limit then, and the unpacking was hidden in the wait
+for it.
+
+- In that day's file every sum of a call of 1 ran at 20 to 26 GB/s: the cells and the matrices, packed or as words. The
+  packing at 1M took 7.5 ms, the time that memory needed to hand over the matrices.
+- The unpacking of the 50 million entries of that table takes about 3.6 ms when 8 cores share it (0.58 ns an entry on one
+  core), less than the wait. On the VM it takes about 37 ms (1.47 ns an entry, 2 cores), and its memory hands the matrices
+  over in 6 ms. So the VM shows it: its packing takes 42 ms with `one-pass` and 6 ms with `direct`.
+- The 7700X now reads the matrices at 58 to 69 GB/s, and there the cost shows too: a call of 1 at 1M takes 5.9 ms with
+  `one-pass` and 4.5 with `direct` on 16 threads, and 19.6 against 6.5 on 4 threads kept on 2 cores.
+- It is the machine that changed, not the program: the program of `main` packs that call in 4.2 ms now. Nor was it the
+  other users' load: the evening run of 2026-12-14, with the host quiet at its start, took 10.1 ms for a call of 1 at 1M
+  and 57.6 at 10M, against 5.9 and 29.5 now, while a call of 32, which the cores limit, took 38.3 and 233 ms then and 38.4
+  and 231 now. The machine was restarted on 2026-12-17. What was changed in its memory is not known.
+
+So what decides is not the kind of CPU but the time to unpack, shared by the cores, against the time of the memory.
+
+- Tried, and not a proof: a second program that only reads memory, beside the measure, to bring the slower memory back.
+  With four such threads `direct` still packed at 34 GB/s, not 23, and the difference between the ways stayed.
+- The 7700X's figures in the report are from before 2026-12-17, with the slower memory. They are not measured again here.
+- The default is not changed, so the report's Rayon columns still describe it.
+- Not measured: 10M on the VM (it did not have the memory to spare), a CPU from AMD's server line, more than 16 threads,
+  28-bit matrices (this profile makes none), load at 10M, and a table whose blocks are replaced while it answers.
 
 ### A few cells changed: the hints kept, the matrix handed over (2026-12-14)
 
@@ -175,7 +259,8 @@ core each throughout). One column block with 49 cells changed, 12 updates a path
   to 85), so only the checks were run there. A fetch is not changed by this, and its figures in the report are the
   earlier runs'.
 
-Not checked: any x86-64 CPU from Intel, and a machine with more than one memory node.
+Not checked: an update on any x86-64 CPU from Intel (the fetch was, on 2026-12-23), and a machine with more than one
+memory node.
 
 `rayon_budget` (a chain block built and installed while six tables answer) does not compare answers: its tables are
 synthetic. A call reads one snapshot of the table's blocks, so a block installed during a call is seen by that call
