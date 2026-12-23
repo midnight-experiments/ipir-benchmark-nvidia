@@ -230,7 +230,7 @@ fn run(o: &Options) -> Result<String, String> {
             tables.par_iter().zip(built.par_iter()).try_for_each(|(table, pre)| {
                 let q = table.setup.profile().packing().q();
                 let k = b % (table.fetch.shape.cols / BLOCK_COLS);
-                table.fetch.install_block(k, Arc::new(Block::new(table.new_cells.clone(), matrix_words(pre, q), table.fetch.tuning.matrix)))
+                table.fetch.install_block(k, Arc::new(Block::new(table.new_cells.clone(), matrix_words(pre, q), &table.fetch.tuning)))
             })
         })?;
         Ok((compile, ms(t.elapsed())))
