@@ -181,6 +181,29 @@ Not checked: any x86-64 CPU from Intel, and a machine with more than one memory 
 synthetic. A call reads one snapshot of the table's blocks, so a block installed during a call is seen by that call
 whole or not at all.
 
+### The RTX 40 host's memory changed (2026-12-17)
+
+The Ryzen 7 7700X of the RTX 40 host reads its memory about twice as fast since the machine was restarted on
+2026-12-17. The first pass of one request over the 1M matrix reads 62 GB/s on 2026-12-23, and read 28 GB/s on 2026-12-14
+with the same fetch. **The reason is unknown.** What can be seen without administrator rights: the machine now has two
+32 GiB DDR5 modules, set to 4,800 MT/s, and a second graphics card that it did not have in the run of 2026-11-27. How
+the memory was set up before is not recorded.
+
+- The report was run again whole on 2026-12-23, with the program of `main` (`f8d1f0e`) and its default settings:
+  `results/rtx4090-2026-12-23-report.json`.
+- **Limited by memory, so faster now**: a fetch 1 on the CPU (Rayon 10.1 to 6.0 ms at 1M, the CPU path 10.6 to 5.0), a
+  fetch 32 on the CPU path (351 to 160 ms), the packing after upstream's CUDA kernel (208 to 100 ms for the call), every
+  build and update on the CPU (1.2 to 1.8 times), and the host's part of the CUDA build (at 10M 317 to 174 ms for the
+  whole matrix; one block's time on the GPU itself is the same, 21.8 and 21.7 ms).
+- **Not limited by memory, so unchanged**: a Rayon fetch 32 (38.3 and 37.8 ms), and the fetches on the card.
+- At 10M three steps ran beside other work on that shared host: the 6× update with CUDA, the 6× update with Rayon, and
+  the whole fetch step. Another user's job then kept the host busy, so they were not repeated. The report keeps their
+  figures of 2026-11-27 and 2026-12-14 and marks them `†`. What the disturbed steps gave is in
+  `results/rtx4090-2026-12-23-run.json` and in [the host's notes](../results/rtx4090-notes.md).
+- The sections above are from before the change. Two of their statements about the 7700X no longer hold: the packing of a
+  changed block takes about 140 ms, not 220 to 240, and with both changes six tables are updated in under 1 s in every
+  chain block at 1M and in 28 of 30 at 10M.
+
 ## The native Metal fetch (2026-11-27)
 
 `metal_fetch` (`metal/src/fetch.rs`, `metal/shaders/fetch.metal`) is the CUDA fetch ported to Metal, with the same

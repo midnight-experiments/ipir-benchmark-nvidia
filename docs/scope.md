@@ -29,7 +29,7 @@ block is 2,048 of its columns.
 |---|---|---|---|
 | M4 | Apple M4 Max, 40-core GPU | Apple M4 Max, 16 cores | A laptop in use |
 | RTX 20 | GeForce RTX 2060, 6 GB, no resizable BAR | Ryzen 7 2700X | A desktop in use; needs the Vulkan layer |
-| RTX 40 | GeForce RTX 4090, 24 GB, resizable BAR on | Ryzen 7 7700X | A shared host: another user's process usually holds about 21 of the card's 24 GiB, and was stopped for the report run |
+| RTX 40 | GeForce RTX 4090, 24 GB, resizable BAR on | Ryzen 7 7700X | A shared host; other users' processes held 0.8 of the card's 24 GiB during the run of 2026-12-23. Its memory has been about twice as fast since 2026-12-17 |
 
 **Code paths, and what each has code for**
 

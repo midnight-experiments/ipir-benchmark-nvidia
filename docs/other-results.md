@@ -23,6 +23,12 @@ the overview page reads.
 | M4 Max | `metal` | Apple M4 Max, 40-core GPU | Apple M4 Max, 16 cores | `results/m4-max-2026-11-25-metal.md`; the GPU build of the blocks (steps 2b and 3) was measured on 2026-11-26 into the same results, with the machine in use (load average 7 at the start) |
 | RTX 4090 host | `nvidia` | GeForce RTX 4090, 24 GB, resizable BAR on | Ryzen 7 7700X, 8 cores / 16 threads | `results/rtx4090-2026-11-25-nvidia.md`: a full run on a quiet machine, but with 3 GiB of the card free, so without the 10-million-output tables (`results/rtx4090-notes.md`) |
 
+**The RTX 4090 host's figures on this page are from November 2026, before its memory became about twice as fast** (since
+a restart on 2026-12-17, for an unknown reason:
+[verification.md](verification.md#the-rtx-40-hosts-memory-changed-2026-12-17)). They were not measured again. On that
+host the compiles on the CPU, the packing on the CPU after upstream's CUDA kernel, and the CPU first pass depend on it and
+would be faster now. The report has newer figures of the compiles, and of that kernel at 1M.
+
 ## Answering a call of 32 requests
 
 Step 1: wall time, and in brackets the GPU's own time, in ms.
@@ -319,5 +325,7 @@ only, median of 9 in ms (`results/rtx4090-2026-11-30-cpu-scan.json`):
 - Rearranging costs 0.9 ms for one 2,048-column block of 4,096 rows and 5.2 ms for one of 14,336 rows (9.3 ms and
   113 ms for the whole tables). `NativeServer` rearranges in place; a server that also needs the cells column-major
   keeps a second copy.
+- Not repeated since this host's memory became about twice as fast on 2026-12-17: with it, the difference between the
+  two scans may show at more threads.
 - Not measured: a server CPU with more memory channels than this desktop's two, where the limit of the memory comes
   at more threads and the one-thread difference may show with all of them.

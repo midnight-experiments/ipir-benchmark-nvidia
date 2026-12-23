@@ -15,7 +15,9 @@
  * `--readme FILE`: also writes the figures as one table (a row per operation and size) into FILE, between its
  * `<!-- report-summary:start -->` and `<!-- report-summary:end -->` lines: the README's quick results.
  *
- * A result file may carry a `note` (a sentence added by hand about the run's conditions); section 7 prints it.
+ * A result file may carry a `note` (a sentence added by hand about the run's conditions); section 8 prints it. It may
+ * also carry `kept`, for steps whose figures are an earlier file's: `from` (that file), `steps` (per size, each step
+ * with the date it was measured) and `why`. Their cells carry a `†`, and a line under the table says why.
  *
  * A cell without a figure says why: `not run`, `does not fit` (the GPU's memory ran out), `failed`, `no code`,
  * `no GPU code` (upstream's CUDA kernel does only the first pass of a fetch).
@@ -73,6 +75,14 @@ function why(step: Any): string {
   return "failed";
 }
 const size = (m: { r: Any }, s: string): Any => m.r.sizes?.[s] ?? null;
+/** `cell`, with a `†` when that machine's figure of `step` was kept from an earlier file (`kept`). */
+const dated = (m: { r: Any }, s: string, step: string | undefined, cell: string): string => (step && m.r.kept?.steps?.[s]?.[step] ? `${cell} †` : cell);
+/** The line under a table that explains its `†` cells: per machine, the days of those steps and why they were kept. */
+const daggers = (steps: string[]): string[] =>
+  machines.flatMap((m) => {
+    const days = [...new Set(Object.values(m.r.kept?.steps ?? {}).flatMap((x: Any) => steps.map((k) => x[k])).filter(Boolean))].sort();
+    return days.length ? [`† ${m.name}: measured on ${days.join(" and ")}, ${m.r.kept.why}.`, ""] : [];
+  });
 const header = ["Values", `CPU ${cpu.name}`, ...rayons.map((m) => `Rayon ${m.cpuTitle}`), "Metal M4", ...machines.map((m) => `WebGPU ${m.name}`), ...cudas.map((m) => `CUDA ${m.name}`)];
 /** The rows of the README's table: every table of the standard columns that has a name, a row per size. */
 const summary: string[][] = [];
@@ -93,6 +103,8 @@ function table(
     metalSize?: (z: Any) => string | null;
     upstream?: (z: Any) => string;
   },
+  /** The step of `bench/report-run.ts` that measured each kind of column, to mark the figures kept from an earlier file. */
+  steps: { rayon?: string; webgpu?: string; cuda?: string; upstream?: string } = {},
   rows: string[] = SIZES,
 ): string[] {
   const head = [...header, ...(cells.upstream ? cudas.map((m) => `CUDA, upstream's kernel ${m.name}`) : [])];
@@ -106,8 +118,8 @@ function table(
         inUse = false;
       }
     };
-    const row = [sizeName(s), on(cpu, () => cells.cpu(size(cpu, s))), ...rayons.map((m) => on(m, () => cells.rayon(size(m, s)))), (cells.metalSize ? cells.metalSize(metalSizeOf(s)) : cells.metal?.(metalOf(s))) ?? "no code", ...machines.map((m) => on(m, () => cells.webgpu(size(m, s), m))), ...cudas.map((m) => on(m, () => cells.cuda(size(m, s))))];
-    lines.push(`| ${[...row, ...(cells.upstream ? cudas.map((m) => on(m, () => cells.upstream!(size(m, s)))) : [])].join(" | ")} |`);
+    const row = [sizeName(s), on(cpu, () => cells.cpu(size(cpu, s))), ...rayons.map((m) => dated(m, s, steps.rayon, on(m, () => cells.rayon(size(m, s))))), (cells.metalSize ? cells.metalSize(metalSizeOf(s)) : cells.metal?.(metalOf(s))) ?? "no code", ...machines.map((m) => dated(m, s, steps.webgpu, on(m, () => cells.webgpu(size(m, s), m)))), ...cudas.map((m) => dated(m, s, steps.cuda, on(m, () => cells.cuda(size(m, s)))))];
+    lines.push(`| ${[...row, ...(cells.upstream ? cudas.map((m) => dated(m, s, steps.upstream, on(m, () => cells.upstream!(size(m, s))))) : [])].join(" | ")} |`);
     summary.push([name, ...row]);
   }
   return lines;
@@ -220,8 +232,8 @@ L.push(...table("Update, 6×: one chain block", {
     return l?.ok ? `${why(u.cuda)}; ${work(l, "cuda")} at ${String(l.set).toUpperCase()}` : why(u.cuda);
   },
   metalSize: (z) => (z?.update6?.metal ? work(z.update6.metal, "metal") ?? why(z.update6.metal) : native(z?.metal, (x) => (x.update6?.wallMs ? pct(x.update6.wallMs) : null))),
-}));
-L.push("", `The CPU column computes the six blocks on a low-priority pool of half the cores and writes them to the GPU that answers. ${rayons.length ? "The Rayon column computes them on the same pool and installs them into matrices that the CPU itself answers from, with no GPU. " : ""}The WebGPU, Metal and CUDA columns compute them on the GPU that answers and install them into its matrices.`, "");
+}, { rayon: "update6rayon", webgpu: "update6", cuda: "update6cuda" }));
+L.push("", ...daggers(["update6rayon", "update6", "update6cuda"]), `The CPU column computes the six blocks on a low-priority pool of half the cores and writes them to the GPU that answers. ${rayons.length ? "The Rayon column computes them on the same pool and installs them into matrices that the CPU itself answers from, with no GPU. " : ""}The WebGPU, Metal and CUDA columns compute them on the GPU that answers and install them into its matrices.`, "");
 if (SIZES.some((s) => metalOf(s) || machines.some((m) => size(m, s)?.cudaBuild))) L.push(STAR, "");
 
 // A chain block that changes a few cells, on the CPU alone: the block's hints kept and its matrix handed over.
@@ -278,6 +290,7 @@ if (edited.length) {
   );
 }
 
+const FETCH_STEPS = { rayon: "fetchrayon", webgpu: "fetch", cuda: "fetch", upstream: "fetch" };
 for (const [n, title] of [["1", "## 4. Fetch 1 value"], ["32", "## 5. Fetch 32 values (one wallet call)"]] as const) {
   L.push(title, "");
   L.push(n === "1" ? "One request: the wall time from the request's bytes to the answer's bytes." : "The call every wallet sends: 32 requests, padded so that the server cannot tell how many it needed.", "");
@@ -288,12 +301,12 @@ for (const [n, title] of [["1", "## 4. Fetch 1 value"], ["32", "## 5. Fetch 32 v
     cuda: (z) => (z?.fetch?.cudaNative?.ok ? time(z.fetch.cudaNative.cuda?.[n]?.wallMs?.median)! : why(z?.fetch?.cudaNative)),
     metalSize: (z) => (z?.fetch?.metalNative ? (z.fetch.metalNative.ok ? time(z.fetch.metalNative.cuda?.[n]?.wallMs?.median) : why(z.fetch.metalNative)) : null),
     upstream: (z) => (z?.fetch?.cuda?.ok ? time(z.fetch.cuda.cuda?.[n]?.wallMs?.median)! : why(z?.fetch?.cuda)),
-  }));
-  L.push("");
+  }, FETCH_STEPS));
+  L.push("", ...daggers(["fetchrayon", "fetch"]));
 }
 if (rayons.length) L.push("The CPU column answers one request after another, each reading the whole matrix from memory. The Rayon column answers the 32 requests in one pass: a tile of the matrix stays in the CPU's cache while it is multiplied by each request, so the matrix is read from memory once per call.", "");
 L.push(`The Metal and CUDA cells answer the 32 requests in one pass over the matrix, with the packing on the GPU. Upstream's kernel does the first pass one request at a time and leaves the packing to that NVIDIA host's CPU, so its call of 32 costs about 32 calls of 1. Every ${rayons.length ? "Rayon, " : ""}WebGPU, Metal and CUDA answer equals the CPU's, byte for byte.`, "");
-L.push("CPU AVX does not improve a fetch at these sizes, because the PIR matrices are much larger than the CPU's cache: 96 MiB of cells at 1M and 952 MiB at 10M, against 32 MiB of cache on the Ryzen 7 7700X of the RTX 40 host, the one machine here with AVX-512 VNNI. Measured there on 2026-11-30 for one request: with 4 or more threads the first pass over cells laid out for AVX-512 VNNI takes as long as over plain columns (3.8 against 3.2 ms at 1M, 39.2 against 39.2 ms at 10M), because either way the time goes to reading the matrix from memory, at 26 to 31 GB/s. The figures are in [docs/other-results.md](docs/other-results.md#the-cpu-first-pass-scanning-columns-against-re-tiled-cells).", "");
+L.push("CPU AVX did not improve a fetch at these sizes where that was measured, because the PIR matrices are much larger than the CPU's cache: 96 MiB of cells at 1M and 952 MiB at 10M, against 32 MiB of cache on the Ryzen 7 7700X of the RTX 40 host, the one machine here with AVX-512 VNNI. Measured there on 2026-11-30 for one request: with 4 or more threads the first pass over cells laid out for AVX-512 VNNI took as long as over plain columns (3.8 against 3.2 ms at 1M, 39.2 against 39.2 ms at 10M), because either way the time went to reading the matrix from memory, at 26 to 31 GB/s. That host's memory has been about twice as fast since 2026-12-17 (section 8), and this comparison was not repeated, so it may no longer hold there. The figures are in [docs/other-results.md](docs/other-results.md#the-cpu-first-pass-scanning-columns-against-re-tiled-cells).", "");
 
 L.push("## 6. Answers per second", "");
 L.push(
@@ -309,9 +322,10 @@ for (const [n, title] of [["1", "**Calls of 1 per second**"], ["32", "**Calls of
     cuda: (z) => (z?.fetch?.cudaNative?.ok ? rate(z.fetch.cudaNative.throughput, n) ?? "not run" : why(z?.fetch?.cudaNative)),
     metalSize: (z) => (z?.fetch?.metalNative ? (z.fetch.metalNative.ok ? rate(z.fetch.metalNative.throughput, n) ?? "not run" : why(z.fetch.metalNative)) : null),
     upstream: (z) => (z?.fetch?.cuda?.ok ? rate(z.fetch.cuda.throughput, n) ?? "not run" : why(z?.fetch?.cuda)),
-  }));
+  }, FETCH_STEPS));
   L.push("");
 }
+L.push(...daggers(["fetchrayon", "fetch"]));
 
 L.push("## 7. Memory: what fits on each GPU", "");
 L.push("What the WebGPU path's buffers hold on the GPU, at most, during each operation (the same on every machine). The Metal and CUDA paths' memory is in section 8.", "");
@@ -355,6 +369,9 @@ for (const m of machines) {
   else L.push(`- ${loads}`);
   if (m.r.note) L.push(`- ${m.r.note}`);
   for (const rr of m.r.reruns ?? []) L.push(`- Measured again on ${String(rr.started).slice(0, 10)}: ${Array.isArray(rr.steps) ? rr.steps.join(", ") : rr.steps} (${(rr.sizes ?? []).map(sizeName).join(", ")}); load average ${load(rr.loadavg)} at its start${rr.gpuMemoryUsedMiB !== null && rr.gpuMemoryUsedMiB !== undefined ? `, ${gib(rr.gpuMemoryUsedMiB)} of the GPU's memory in use by others` : ""}.`);
+  for (const [s, steps] of Object.entries(m.r.kept?.steps ?? {}) as [string, Record<string, string>][]) {
+    L.push(`- † Kept from \`${m.r.kept.from}\` at ${sizeName(s)}: ${Object.entries(steps).map(([step, day]) => `${step} (${day})`).join(", ")}, ${m.r.kept.why}. What this section says about them at ${sizeName(s)} is from then too.`);
+  }
   for (const s of SIZES) {
     const z = size(m, s);
     if (!z) continue;
@@ -426,6 +443,7 @@ if (readme) {
   const cols = ["Operation", ...header];
   const block = [`| ${cols.join(" | ")} |`, `|${cols.map(() => "---").join("|")}|`, ...summary.map((r) => `| ${r.join(" | ")} |`), ""];
   if (summary.some((r) => r.some((c) => c.endsWith("\\*")))) block.push("\\* Computing only, with native kernels: nothing is installed into a table that answers, and no calls are answered meanwhile.", "");
+  block.push(...daggers(["update6rayon", "update6", "update6cuda", "fetchrayon", "fetch"]));
   // A merged file keeps its first run's date: say until when its steps were measured again.
   const lastRerun = (r: { date: string; reruns?: { started: string }[] }): string => {
     const last = (r.reruns ?? []).map((x) => String(x.started).slice(0, 10)).sort().at(-1);
