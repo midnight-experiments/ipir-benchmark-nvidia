@@ -93,3 +93,40 @@ added the CUDA update while answering; the other steps are those of the morning'
 - Six matrices at 10 million values, the calls' buffers and the block build hold 6.2 GiB on the device, of which the
   build's working buffers about 1.9 GiB.
 - The layout sweep (`cuda_fetch_native --sweep`) found the default layout the fastest at both sizes.
+
+## The report run with the faster memory (2026-12-23)
+
+`./bench.sh --report --cuda --host rtx4090 --label "RTX 4090 + Ryzen 7 7700X"` at `f8d1f0e`, every step at both sizes,
+54 minutes (13:37 to 14:31 local time). As the run wrote it: `results/rtx4090-2026-12-23-run.json`. What the report
+reads: `results/rtx4090-2026-12-23-report.json`, with three steps at 10M kept from `rtx4090-2026-12-14-report.json`.
+
+**Why again.** The machine was restarted on 2026-12-17 (three times that evening), and its CPU has read memory about twice
+as fast since: 62 GB/s in the first pass of one request at 1M, against 28 GB/s on 2026-12-14. The reason is unknown. Seen
+without root: two 32 GiB DDR5 modules set to 4,800 MT/s, which can deliver 77 GB/s at most over two channels, and a second
+card (RTX 4070 Ti SUPER) that was not there on 2026-11-27. The earlier memory setup is not recorded. WebGPU and CUDA both
+used the RTX 4090, which keeps its 16 PCIe lanes; every answer and digest check passed.
+
+**The load.** Sampled every 15 s: other users' processes took 2 % of one core (median), and once 113 % for one sample, in
+the fetch step at 1M. 792 MiB of the card were in use by another user, idle. The load average of 2.7 at the start is this
+benchmark's own build.
+
+**Three steps at 10M are not used.** Other work ran on the host from 14:14:00 to 14:15:50 (a CPU timing on 8 to 15
+cores) and from 14:27 to the end (file copies, then two test servers with their databases). From 14:33, after this run,
+another user's job took about 4 cores and half of the card, and the steps were not repeated.
+
+| Step at 10M | Disturbed | In the report (old memory) | This run, not used |
+|---|---|---|---|
+| 6× update, CUDA | its last 30 s | 58.9 ms | 46.1 ms |
+| 6× update, Rayon | its first 80 s | 1.89 s | 1.37 s, 30 of 30 blocks over 1 s |
+| Fetch 1: Rayon, WebGPU, CUDA | whole step | 57.6, 14.5, 1.8 ms | 31.3, 14.1, 1.8 ms |
+| Fetch 32: Rayon, WebGPU, CUDA | whole step | 233, 25.9, 6.8 ms | 241, 25.4, 6.5 ms |
+| Upstream's CUDA kernel, fetch 1 and 32 | whole step | 20.8 and 666 ms | 10.2 and 335 ms |
+| Calls of 1 per second: Rayon, WebGPU, CUDA | whole step | 19.1, 407, 561 | 31.8, 340, 566 |
+| Calls of 32 per second: Rayon, WebGPU, CUDA | whole step | 4.3, 67.9, 160 | 4.2, 66.7, 172 |
+
+The steps between them (the small changes on the CPU and the CUDA build) ran from about 14:18 to 14:27, when nothing else
+did, and are used. The upstream CPU first pass (`cpu_scan`, 2026-11-30) was not run again.
+
+**Priorities on this host.** Its scheduler service puts every ssh session at nice 12, so the answering threads run at 12,
+not 0, beside the build pool's 19. The service's settings are from 2026-11-19, before the first run here, so all of this
+host's figures share it.

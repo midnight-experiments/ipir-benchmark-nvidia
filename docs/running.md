@@ -39,8 +39,11 @@ Then write the tables from the machines' result files, here the three files on `
 .tools/deno/deno run --allow-read --allow-write bench/summary.ts --out REPORT.md --readme README.md --cpu M4 \
   "results/m4-max-2026-12-03-report.json=M4" \
   "results/pop-os-2026-12-03-report.json=RTX 20=Ryzen 7 2700X" \
-  "results/rtx4090-2026-12-14-report.json=RTX 40=Ryzen 7 7700X"
+  "results/rtx4090-2026-12-23-report.json=RTX 40=Ryzen 7 7700X"
 ```
+
+A result file can keep some steps from an earlier file of the same machine, when a run was disturbed. It names them in
+`kept`, and the tables mark those cells with `†` and say when they were measured.
 
 This writes [`REPORT.md`](../REPORT.md) and the table under [Benchmarks](../README.md#benchmarks). Every cell
 of their tables is computed from the result files.
